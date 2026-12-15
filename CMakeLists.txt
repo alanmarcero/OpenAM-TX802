@@ -54,7 +54,7 @@ if(TX802_BUILD_PLUGIN)
     endif()
 
     juce_add_plugin(OpenAM_TX802
-        COMPANY_NAME "OpenAM"
+        COMPANY_NAME "Alan Marcero"
         COMPANY_WEBSITE "https://github.com/alanmarcero/OpenAM-TX802"
         IS_SYNTH TRUE
         NEEDS_MIDI_INPUT TRUE
@@ -65,7 +65,7 @@ if(TX802_BUILD_PLUGIN)
         PLUGIN_MANUFACTURER_CODE OpAm
         PLUGIN_CODE T802
         FORMATS ${TX802_FORMATS}
-        PRODUCT_NAME "OpenAM TX802"
+        PRODUCT_NAME "OpenAM-TX802"
         VST3_CATEGORIES Instrument Synth
     )
 
@@ -121,7 +121,7 @@ if(TX802_BUILD_PLUGIN)
         JUCE_VST3_CAN_REPLACE_VST2=0
         JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_REPORT_APP_USAGE=0
-        JucePlugin_Name="OpenAM TX802"
+        JucePlugin_Name="OpenAM-TX802"
         JucePlugin_IsSynth=1
         JucePlugin_WantsMidiInput=1
         JucePlugin_ProducesMidiOutput=1
