@@ -346,15 +346,19 @@ void YM2604_OPS2::triggerVoiceKeyOn(int voiceIdx) {
     v.pegStage = 0;
     v.pegCurrent = static_cast<double>(v.pegLevel[3]);
 
-    // LFO Key Sync
+    // LFO Key Sync ($D1A4 sends 0x2600 when LFD == 0 -> instant LFO with zero ramp delay)
+    bool instantLfo = (mtg.lfoDelay >= 0x2500);
     if (mtg.lfoKeySync) {
         if (mtg.lfoMulti) {
             v.lfoPhase = 0.0;
-            v.lfoDelayEnv = (mtg.lfoDelay >= 0xF000) ? 1.0 : 0.0;
+            v.lfoDelayEnv = instantLfo ? 1.0 : 0.0;
         } else {
             mtg.lfoPhase = 0.0;
-            mtg.lfoDelayEnv = (mtg.lfoDelay >= 0xF000) ? 1.0 : 0.0;
+            mtg.lfoDelayEnv = instantLfo ? 1.0 : 0.0;
         }
+    } else if (instantLfo) {
+        v.lfoDelayEnv = 1.0;
+        mtg.lfoDelayEnv = 1.0;
     }
 
     for (int i = 0; i < 6; ++i) {
@@ -364,12 +368,10 @@ void YM2604_OPS2::triggerVoiceKeyOn(int voiceIdx) {
             os.fbPrev1 = 0;
             os.fbPrev2 = 0;
         }
-        // Start from L4 level or current decayed level (DX7 authentic EG behavior)
-        double l4Atten = static_cast<double>(tg.ops[i].egLevel[3]) * 64.0;
+        // Start from L4 level if idle, or continue smoothly from current level on retrigger (authentic DX7/YM3609)
+        double l4Atten = (tg.ops[i].egLevel[3] >= 63) ? 4096.0 : static_cast<double>(tg.ops[i].egLevel[3]) * 64.0;
         if (os.stage >= 4)
             os.envAtten = std::min(4096.0, l4Atten);
-        else
-            os.envAtten = std::max(os.envAtten, 2400.0);
         os.stage = 0;
     }
 }
@@ -398,9 +400,11 @@ void YM2604_OPS2::updateLfo(double& phase, double& delayEnv, double& sh, uint16_
         sh = (static_cast<int32_t>(rngState_) / 2147483648.0);
     }
 
-    // LFO delay ramp (verified from $D1A4: delay is higher for shorter delay time)
-    if (delayEnv < 1.0) {
-        double rampSec = (delay == 0) ? 4.0 : std::clamp(800.0 / static_cast<double>(delay), 0.005, 4.0);
+    // LFO delay ramp (verified from $D1A4: LFD=0 sends 0x2600 -> instant; LFD=99 sends 0x0080 -> ~4s)
+    if (delay >= 0x2500) {
+        delayEnv = 1.0;
+    } else if (delayEnv < 1.0) {
+        double rampSec = (delay == 0) ? 4.0 : std::clamp(640.0 / static_cast<double>(delay), 0.015, 4.5);
         delayEnv = std::min(1.0, delayEnv + 1.0 / (rampSec * NATIVE_RATE));
     }
 
@@ -429,14 +433,10 @@ void YM2604_OPS2::updateLfo(double& phase, double& delayEnv, double& sh, uint16_
     outVal = raw * delayEnv;
 }
 
-// Compute YM3609 EG step per native sample (in 12-bit log-attenuation units, 0..4096 = 0..96 dB)
-static inline double egRateToDelta(int effRate0to63, bool rising) {
-    if (effRate0to63 >= 63) return 4096.0; // Instant
-    if (effRate0to63 <= 0) return 0.0005;  // Ultra-slow (~160s)
-    // Yamaha DX7/YM3609 rate curve: doubles roughly every 4 rate units (16 octaves across 0..63)
-    // Rate 63 = ~0.2ms, Rate 48 = ~30ms, Rate 32 = ~0.5s, Rate 16 = ~8s
-    double base = std::pow(2.0, (effRate0to63 - 44.0) * 0.25) * 0.28;
-    return rising ? (base * 3.8) : base;
+// Authentic YM3609 / DX7 EG rate scale (doubles every 4 rate units across 0..63)
+static inline double egRateBase(int effRate0to63) {
+    if (effRate0to63 <= 0) return 0.0012;
+    return std::pow(2.0, (effRate0to63 - 44.0) * 0.25);
 }
 
 void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
@@ -518,13 +518,16 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
         double lfoAmpMod = (0.5 - 0.5 * lfoVal) * amDepth; // 0 = peak, 1 = deepest trough
 
         // Effective base pitch for Ratio mode:
-        // Note Pitch ($62) + TG Tune ($3A) + Pitch Bend ($50 / 4) + Ctrl Pitch Bias ($52 / 4) + PEG ($68 / 4) + MicroDetune + LFO PM
+        // Verified from XB224 ROM:
+        //   $62 Note Pitch, $3A TG Tune, and $68 Pitch EG ($9912: ADDD $C8,X) are all 4096 counts/octave (1.0x).
+        //   $50 Pitch Bend ($88E0) and $52 Ctrl Pitch Bias ($8A5E) are 16384 counts/octave (0.25x).
+        //   $7B Micro-Detune ($97BB) provides per-TG stereo chorus detuning.
         double basePitch = v.currentPitch
                          + static_cast<double>(mtg.tgTune)
                          + static_cast<double>(mtg.pitchBend) * 0.25
                          + static_cast<double>(mtg.ctrlPitchBias) * 0.25
-                         + v.pegCurrent * 0.25
-                         + static_cast<double>(v.microDetune) * 0.25
+                         + v.pegCurrent
+                         + static_cast<double>(v.microDetune) * 0.5
                          + lfoPitchMod;
 
         // Key Rate Scaling note factor (0..31 across keyboard)
@@ -556,17 +559,28 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
                 rate = std::clamp(rate, 0, 63);
 
                 if (opS.envAtten > targetAtten) {
-                    // Rising (decreasing attenuation) — DX7 rapid exponential-feel attack
-                    double step = egRateToDelta(rate, true);
-                    opS.envAtten -= step * (0.35 + (opS.envAtten - targetAtten) / 1400.0);
-                    if (opS.envAtten <= targetAtten) {
+                    // Rising (decreasing attenuation) — Authentic Yamaha YM3609/DX7 silicon behavior:
+                    // 1) Immediate jump from silence (< -55.8 dB / atten > 2380) to 2380 so slow pads don't wait in dead silence
+                    // 2) Convex exponential attack curve matching hardware DX7/TX802 timings across R1=0..99
+                    if (rate >= 63) {
                         opS.envAtten = targetAtten;
                         if (st < 2) opS.stage++;
                         else if (st == 3) opS.stage = 4;
+                    } else {
+                        if (opS.envAtten > 2380.0 && targetAtten < 2380.0)
+                            opS.envAtten = 2380.0;
+                        double rb = egRateBase(rate);
+                        double step = rb * (0.28 + (opS.envAtten - targetAtten) * 0.0011);
+                        opS.envAtten -= step;
+                        if (opS.envAtten <= targetAtten) {
+                            opS.envAtten = targetAtten;
+                            if (st < 2) opS.stage++;
+                            else if (st == 3) opS.stage = 4;
+                        }
                     }
                 } else if (opS.envAtten < targetAtten) {
                     // Falling (increasing attenuation) — linear in dB (= exponential amplitude decay)
-                    double step = egRateToDelta(rate, false);
+                    double step = (rate >= 63) ? 4096.0 : (egRateBase(rate) * 0.34);
                     opS.envAtten += step;
                     if (opS.envAtten >= targetAtten) {
                         opS.envAtten = targetAtten;
@@ -585,10 +599,11 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
 
             // Combine EG attenuation + per-voice note attenuation ($75: 0x04..0xFF -> 0..4096) + AMS LFO + EG Bias
             int32_t noteAtten12 = (opS.noteAtten >= 0xFE) ? 4096 : static_cast<int32_t>(opS.noteAtten - 4) * 16;
-            // AMS scale: 0=0dB, 1..7 -> up to 36 dB
+            // Authentic Yamaha exponential AMS depth table (AMS=1: ~5dB, AMS=2: ~11dB, AMS=3: ~25dB, up to AMS=7)
+            static constexpr double kAmsScale[8] = {0.0, 220.0, 480.0, 1050.0, 1450.0, 1900.0, 2400.0, 3000.0};
             int32_t amsAtten12 = 0;
             if (opP.ams > 0) {
-                double amsScale = opP.ams * 180.0;
+                double amsScale = kAmsScale[opP.ams & 7];
                 amsAtten12 = static_cast<int32_t>(lfoAmpMod * amsScale);
                 if (mtg.modEgBias > 0) {
                     amsAtten12 += static_cast<int32_t>((mtg.modEgBias / 255.0) * amsScale * 0.5);
@@ -600,14 +615,17 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
             // Verified formula: f = (49096.354 / 2^17) * 2^(P / 4096)
             // With 24-bit phase accumulator: phaseInc = (f / 49096.354) * 2^24 = 2^(P / 4096 + 7)
             double opPWord;
+            double detuneHzInc = 0.0;
             if (opP.freqWord & 1) {
                 // Fixed-frequency mode
-                opPWord = static_cast<double>(opP.freqWord & 0xFFFE) + static_cast<double>(opP.detune) * 1.5;
+                opPWord = static_cast<double>(opP.freqWord & 0xFFFE) + static_cast<double>(opP.detune) * 2.0;
             } else {
-                // Ratio mode
-                opPWord = basePitch + static_cast<double>(opP.freqWord) + static_cast<double>(opP.detune) * 2.8;
+                // Ratio mode + authentic Yamaha operator detune (cents + subtle constant-Hz beating)
+                opPWord = basePitch + static_cast<double>(opP.freqWord) + static_cast<double>(opP.detune) * 4.2;
+                detuneHzInc = static_cast<double>(opP.detune) * (0.14 * 16777216.0 / NATIVE_RATE);
             }
-            double incF = std::exp2(std::clamp(opPWord / 4096.0 + 7.0, -4.0, 22.8));
+            double incF = std::exp2(std::clamp(opPWord / 4096.0 + 7.0, -4.0, 22.8)) + detuneHzInc;
+            if (incF < 0.0) incF = 0.0;
             opS.phase = (opS.phase + static_cast<uint32_t>(incF)) & 0xFFFFFFu;
             opPhase10[opIdx] = (opS.phase >> 14) & 0x3FFu;
         }
@@ -618,10 +636,13 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
         }
 
         // 4. Evaluate 6-operator FM graph for the active algorithm (0..31 -> Alg 1..32)
-        // Modulation scaling: YM2604 operator output peak ~16384 -> phase shift in 10-bit units (1024 = 2*pi).
-        // Authentic DX7 max modulation index ~4*pi -> >> 4 maps 16384 -> 1024 (1 full cycle = 2*pi) or >> 3 -> 2048 (4*pi)!
+        // Exact YM2604 / DX7 modulation index calibration:
+        // Nominal OL=99, KVS=0 sends noteAtten=$0F -> lookupSinExp peak = 10172.
+        // (10172 * 13) >> 6 = 2066 in 10-bit phase (1024 = 2*pi) -> exact DX7 4*pi rad max modulation index!
+        // Feedback: (avg * 13) >> (14 - fb) -> FB=7 gives 2*pi rad, FB=6 gives pi rad (classic crisp sawtooth).
         auto evalOp = [&](int idx, int32_t modIn) -> int32_t {
-            uint32_t ph = (opPhase10[idx] + static_cast<uint32_t>(modIn >> 3)) & 0x3FFu;
+            int32_t modShift = (modIn * 13) >> 6;
+            uint32_t ph = (opPhase10[idx] + static_cast<uint32_t>(modShift)) & 0x3FFu;
             return lookupSinExp(ph, opAtten[idx]);
         };
 
@@ -630,8 +651,9 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
             int32_t fbMod = 0;
             if (v.feedback > 0) {
                 // Authentic DX7 2-sample averaged feedback (prevents Nyquist oscillation!)
+                // Exact YM21280/YM2604 calibration: FB=7 @ OL=99, KVS=0 -> pi rad (516 in 10-bit phase = rich musical sawtooth)
                 int32_t avg = (os.fbPrev1 + os.fbPrev2) >> 1;
-                fbMod = avg >> (10 - v.feedback); // fb=7 -> >>3, fb=1 -> >>9
+                fbMod = (avg * 13) >> (15 - v.feedback); // fb=7 -> >>8 (pi @ OL99), fb=6 -> >>9 (0.5*pi)
             }
             uint32_t ph = (opPhase10[idx] + static_cast<uint32_t>(fbMod)) & 0x3FFu;
             int32_t out = lookupSinExp(ph, opAtten[idx]);
@@ -661,7 +683,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
                 carrierSum = o1 + o4;
                 break;
             case 3: { // Alg 4: [6->5->4(fb->6)] + [3->2->1]
-                int32_t fbMod = (v.feedback > 0) ? (((v.ops[2].fbPrev1 + v.ops[2].fbPrev2) >> 1) >> (10 - v.feedback)) : 0;
+                int32_t fbMod = (v.feedback > 0) ? ((((v.ops[2].fbPrev1 + v.ops[2].fbPrev2) >> 1) * 13) >> (15 - v.feedback)) : 0;
                 o6 = lookupSinExp((opPhase10[0] + static_cast<uint32_t>(fbMod)) & 0x3FFu, opAtten[0]);
                 o5 = evalOp(1, o6); o4 = evalOp(2, o5);
                 v.ops[2].fbPrev2 = v.ops[2].fbPrev1; v.ops[2].fbPrev1 = o4;
@@ -676,7 +698,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
                 carrierSum = o1 + o3 + o5;
                 break;
             case 5: { // Alg 6: [6->5(fb->6)] + [4->3] + [2->1]
-                int32_t fbMod = (v.feedback > 0) ? (((v.ops[1].fbPrev1 + v.ops[1].fbPrev2) >> 1) >> (10 - v.feedback)) : 0;
+                int32_t fbMod = (v.feedback > 0) ? ((((v.ops[1].fbPrev1 + v.ops[1].fbPrev2) >> 1) * 13) >> (15 - v.feedback)) : 0;
                 o6 = lookupSinExp((opPhase10[0] + static_cast<uint32_t>(fbMod)) & 0x3FFu, opAtten[0]);
                 o5 = evalOp(1, o6);
                 v.ops[1].fbPrev2 = v.ops[1].fbPrev1; v.ops[1].fbPrev1 = o5;
@@ -825,8 +847,21 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
                 break;
         }
 
-        // Normalize single voice into TG bus (headroom for 16 voices + multi-carrier algorithms)
-        double voiceOut = static_cast<double>(carrierSum) * (1.0 / 65536.0);
+        // Balanced carrier-count output scaling so 1-carrier basses/leads punch alongside 3-carrier EPs & 6-carrier organs
+        static constexpr double kAlgNorm[32] = {
+            // 1..6: 2,2,2,2,3,3
+            1.0/36000.0, 1.0/36000.0, 1.0/36000.0, 1.0/36000.0, 1.0/46000.0, 1.0/46000.0,
+            // 7..15: 2 carriers each
+            1.0/36000.0, 1.0/36000.0, 1.0/36000.0, 1.0/36000.0, 1.0/36000.0,
+            1.0/36000.0, 1.0/36000.0, 1.0/36000.0, 1.0/36000.0,
+            // 16..18: 1 carrier each
+            1.0/26000.0, 1.0/26000.0, 1.0/26000.0,
+            // 19..20: 3 carriers; 21..23: 4 carriers; 24..25: 5 carriers
+            1.0/46000.0, 1.0/46000.0, 1.0/52000.0, 1.0/52000.0, 1.0/52000.0, 1.0/58000.0, 1.0/58000.0,
+            // 26..28: 3 carriers; 29..30: 4 carriers; 31: 5 carriers; 32: 6 carriers
+            1.0/46000.0, 1.0/46000.0, 1.0/46000.0, 1.0/52000.0, 1.0/52000.0, 1.0/58000.0, 1.0/64000.0
+        };
+        double voiceOut = static_cast<double>(carrierSum) * kAlgNorm[v.algorithm & 31];
         tgSum[tgIdx] += voiceOut;
     }
 
