@@ -451,7 +451,20 @@ void OpenAMTX802Processor::selectPerformance(int perfIndex0to63) {
     board_.pressKey(static_cast<PanelKey>(num % 10), 35);
     board_.runMilliseconds(65.0);
     board_.pressKey(PanelKey::Enter, 40);
-    board_.runMilliseconds(90.0);
+    board_.runMilliseconds(60.0);
+    // Wait until the 2 MHz HD63B03Y finishes unpacking and uploading all active TGs (1-group ~70ms, 8-group ~260ms)
+    uint64_t prevCmds = board_.synth().getTelemetry().subCpuCommands;
+    int quietSlices = 0;
+    for (int slice = 0; slice < 24; ++slice) {
+        board_.runMilliseconds(15.0);
+        uint64_t curCmds = board_.synth().getTelemetry().subCpuCommands;
+        if (curCmds == prevCmds) {
+            if (++quietSlices >= 2) break;
+        } else {
+            prevCmds = curCmds;
+            quietSlices = 0;
+        }
+    }
     captureSnapshotLocked();
 }
 
