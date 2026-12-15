@@ -1,0 +1,19 @@
+build/
+build-*/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+.DS_Store
+Thumbs.db
+# Never commit proprietary Yamaha ROM dumps
+*.bin
+*.rom
+*.epm
+*.eprom
+*.syx
+roms/
+ROMs/
