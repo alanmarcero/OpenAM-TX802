@@ -1,80 +1,80 @@
-# OpenAM TX802
+# OpenAM-TX802
 
-A cycle-accurate, hardware-level software emulation of the **Yamaha TX802 FM Tone Generator** (1987–1988), built as a cross-platform **VST3** instrument and **Standalone** desktop application using C++20 and JUCE.
+C++20 hardware-level emulator of the 1987-1988 Yamaha TX802 8-part multitimbral, 16-voice, 6-operator FM Tone Generator, packaged as a VST3, AU (macOS), and Standalone desktop application. It executes the original Yamaha `XB224` v1.5 6303Y firmware ROM on an emulated motherboard with a Hitachi HD63B03Y main CPU, 24 KB battery-backed SRAM, HD44780 2x40 dot-matrix LCD, Sub-CPU + YM3609 (EGM) + YM2604 (OPS2) FM synthesis engine, and Burr-Brown PCM54HP 16-bit DAC stage.
 
-![OpenAM TX802](docs/screenshots/preview.png)
+Unofficial preservation project: not made, endorsed, or supported by Yamaha Corporation.
 
-> **Important:** No proprietary Yamaha ROM images are distributed in this repository. To run the emulator, supply your own legally obtained **Yamaha TX802 XB224 v1.5** firmware ROM (`32 KB` `.bin` or `.zip`).
+> **OpenAM-TX802 vs. OpenAM-TX802-Classic:** OpenAM-TX802 is the C++20 MIT-licensed workstation build featuring a live 6-operator FM algorithm topology scope, per-TG strip telemetry (`TG 1-8`), 64-performance dropdown browser, stereo width knob, toggleable `PCM54HP 16-BIT` DAC quantization, and a built-in 4-octave keyboard. If you prefer a compact 2U classic hardware rack faceplate closely matching the physical 1987 unit (C++17, MPL-2.0, with Linux LV2 support), see [OpenAM-TX802-Classic](https://github.com/alanmarcero/OpenAM-TX802-Classic).
 
----
+![OpenAM-TX802 studio workstation front panel](docs/screenshots/preview.png)
 
-## Hardware Architecture Emulated
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
-OpenAM TX802 executes the real Yamaha **XB224 v1.5** (`TEST V1.5  17-JUN-88`) 6303Y firmware on an emulated motherboard rather than approximating menus or behavior in high-level code:
+## Bring your own ROM
 
-- **Main CPU (`HD63B03Y` @ 2.0 MHz E-clock):** Full Hitachi 6303Y instruction set (`AIM/OIM/EIM/TIM`, `XGDX`, `ABX`, `MUL`, `TRAP`), 256-byte internal RAM (`$0040–$013F`), Timer 1 (`OCF1`/`TOF`), SCI 31,250 bps MIDI UART (`$10–$13`), Ports 1–6, and Port 6 CSR (`$21`) IS3F handshaking.
-- **24 KB Battery-Backed SRAM (`IC7–IC9`):** Full `$2000–$7FFF` memory space persisted automatically in DAW project state (`.vst3` chunk) and standalone sessions, passing the real firmware's `TEST-01 RAM` hardware diagnostic.
-- **Display (`HD44780A00` 2×40 Dot-Matrix LCD):** True `$1600/$1601` command/data bus, DDRAM, custom CGRAM glyphs, and authentic 5×8 electroluminescent dot-matrix rendering.
-- **Sub-CPU (`HD63C03YP`) + FM Synth Silicon (`YM3609` EGM + `YM2604` OPS2):** Full decoder for all 38 parallel-port commands (`$00–$83`), 8 multitimbral Tone Generators (2 voices each = **16 voices × 6 operators**), all 32 DX7/TX802 FM algorithms, native `49,096.354 Hz` clock (`9.4265 MHz / 192`), 256-entry quarter-wave `logsin`/`exp` silicon lookup tables, 4-stage EGs, Pitch EG, Portamento, 8 independent LFOs, and active-LOW `$1C00/$1E00` Mix Bus I/II stereo crossbar.
-- **DAC Stage (`Burr-Brown PCM54HP`):** Toggleable authentic 16-bit integer DAC quantization (`PCM54HP 16-BIT`) with 4-point Hermite resampling to host sample rate.
-- **Clean-Room Companion Data ROM (`IC7/IC10`):** Built-in clean-room synthesis lookup tables, 11 preset microtuning scales, LCD templates, 128 6-operator FM Preset Voices (Banks A & B), and 64 stereo Factory Performances—plus optional override if you load your own IC7/IC10 data ROM.
+No proprietary Yamaha ROM binaries are included in this repository. Supply your own legally dumped Yamaha TX802 `XB224` v1.5 Master OS EPROM (`IC6`, 27C256):
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete reverse-engineered memory map, pitch math, and Sub-CPU command protocol.
+| File | Description | Size |
+|---|---|---|
+| `XB224` v1.5 `.bin` or `.zip` | Yamaha TX802 Master OS firmware EPROM (`IC6`, 27C256) | 32,768 bytes (32 KB) |
+| IC7/IC10 Data ROM (optional) | Optional hardware companion Data/Preset ROM (a clean-room companion ROM is built in) | 32,768 bytes (32 KB) |
 
----
+On startup, OpenAM-TX802 automatically searches:
 
-## Features & Controls
+1. `<Documents>/OpenAM-TX802/ROMs/`
+2. `<Downloads>/` (filenames containing `tx802`, `xb224`, or `802`)
+3. The plugin/executable directory
 
-- **Unified Studio Display Bay:** Authentic 2×40 HD44780 backlit LCD paired with a live **6-Operator FM Algorithm Topology & Operator Matrix Scope** read directly from the selected TG's live SRAM edit buffer (`$2000 + tg*$200`).
-- **Multitimbral TG 1–8 Strips:** Dual hardware voice-activity LEDs (16 voices total), voice code / group link (`A01`, `<- TG1`), MIDI receive channel (`OMNI` / `CH1–16`), live Mix Bus I/II routing badges (`I(L)`, `II(R)`, `I+II`), and segmented per-TG peak meters.
-- **Complete 32-Key Front Panel Matrix:** Left-click for momentary presses, **right-click to latch/hold** keys (e.g., hold `ENTER` + `1–6` in Voice Edit 1 to toggle operators, or boot into Yamaha's `TEST V1.5` diagnostics via `DIAG 8+9`).
-- **Quick-Browse & Live Audition:** 64-Performance dropdown browser, mouse-wheel `+1/-1` stepping over the LCD, `CHORD` audition, `PANIC` (All Notes Off), spring-return Pitch Bend & Mod wheels, 4-octave velocity-sensitive keyboard with drag-glissando, and QWERTY piano (`Z..M`).
-- **Drag-and-Drop ROM & SysEx Loading:** Drop a TX802 XB224 `.bin`/`.zip` ROM or DX7/TX802 `.syx` bank straight onto the faceplate.
+You can also click **LOAD ROM / SYX** or drag and drop a `.bin`, `.zip`, or DX7/TX802 `.syx` file directly onto the window.
 
-### ROM Setup
+## Emulated hardware architecture
 
-OpenAM TX802 automatically searches for a Yamaha TX802 XB224 v1.5 ROM (`.bin` or `.zip`) on startup in:
-1. `~/Documents/OpenAM-TX802/ROMs/`
-2. `~/Downloads/` (matching filenames containing `tx802`, `xb224`, or `802`)
-3. Next to the plugin/executable
+| Subsystem | Emulated hardware | Implementation details |
+|---|---|---|
+| Main CPU | Hitachi `HD63B03Y` @ 2.0 MHz E-clock (`src/hw/HD63B03Y.h/.cpp`) | Complete 6303Y ISA (`AIM/OIM/EIM/TIM`, `XGDX`, `ABX`, `MUL`, `TRAP`), 256 B internal RAM (`$0040-$013F`), Timer 1 (`OCF1`/`TOF`), SCI 31,250 bps MIDI UART (`$10-$13`), Ports 1-6, and Port 6 CSR (`$21`) IS3F handshaking running unmodified `XB224` v1.5 (`TEST V1.5  17-JUN-88`). |
+| Battery-backed SRAM | 24 KB SRAM (`IC7-IC9`, `$2000-$7FFF`) | Persisted automatically inside DAW plugin state and standalone sessions; passes Yamaha's `TEST-01 RAM` service diagnostic. |
+| Display | `HD44780A00` 2x40 dot-matrix LCD (`src/hw/HD44780.h/.cpp`) | Live `$1600/$1601` command/data bus, DDRAM, custom CGRAM glyphs, and 5x8 dot-matrix rendering. |
+| Sub-CPU and FM silicon | `HD63C03YP` + `YM3609` (EGM) + `YM2604` (OPS2) (`src/dsp/`) | Decodes all 38 parallel-port commands (`$00-$83`), 8 multitimbral Tone Generators (16 voices x 6 operators), all 32 DX7/TX802 FM algorithms, native `49,096.354 Hz` clock (`9.4265 MHz / 192`), 256-entry quarter-wave `logsin`/`exp` tables, 4-stage EGs, Pitch EG, Portamento, 8 independent LFOs, and active-low `$1C00/$1E00` Mix Bus I/II stereo crossbar. |
+| DAC stage | Burr-Brown `PCM54HP` | Toggleable 16-bit integer DAC quantization (`PCM54HP 16-BIT`) with 4-point Hermite resampling to any host sample rate. |
+| Companion Data ROM | Built-in clean-room `IC7/IC10` (`src/hw/CompanionDataRom.h/.cpp`) | Supplies synthesis lookup tables, 11 microtuning scales, LCD templates, 128 6-op FM Preset Voices (Banks A & B), and 64 stereo Factory Performances, overridable with your own IC7/IC10 dump. |
 
-You can also click **LOAD ROM / SYX** or drag-and-drop the ROM file directly onto the window.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered memory map, pitch math, and Sub-CPU command protocol.
 
-### Keyboard Shortcuts
+## Front panel and controls
+
+- Unified display bay pairing the 2x40 HD44780 LCD with a live 6-operator FM algorithm topology and operator matrix scope read straight from the selected TG's live SRAM edit buffer (`$2000 + tg * $200`).
+- Multitimbral TG 1-8 strips with dual hardware voice-activity LEDs (16 voices total), voice/group link indicators (`A01`, `<- TG1`), MIDI receive channel (`OMNI` / `CH1-16`), Mix Bus I/II routing badges (`I(L)`, `II(R)`, `I+II`), and per-TG peak meters.
+- Full 32-key front panel matrix: left-click for momentary presses, right-click to latch/hold keys (for example, hold `ENTER` + `1-6` in Voice Edit 1 to toggle operators, or press `DIAG 8+9` to boot Yamaha's `TEST V1.5` diagnostics).
+- 64-Performance dropdown browser, mouse-wheel `+1/-1` stepping over the LCD, `CHORD` audition, `PANIC`, `VOLUME` and stereo `WIDTH` knobs, spring-return Pitch Bend and Mod wheels, 4-octave velocity keyboard with drag-glissando, and QWERTY shortcuts:
 
 | Key | Action |
 |---|---|
-| `0–9` | Numeric Keypad (`0–9`) |
+| `0-9` | Numeric keypad (`0-9`) |
 | `Enter` | Hardware `ENTER` |
 | `Left` / `Right` | Cursor `<` / `>` |
 | `Up` / `Down` or `+` / `-` | Data Entry `+1 (YES/ON)` / `-1 (NO/OFF)` |
-| `Z, S, X, D, C, V, G, B, H, N, J, M, ,` | Audition Piano (`C3–C4`) |
+| `Z, S, X, D, C, V, G, B, H, N, J, M, ,` | Audition keyboard (`C3-C4`) |
 | `Esc` | MIDI Panic (All Notes Off) |
 
----
+## Building from source
 
-## Building from Source
-
-### Prerequisites
-- **CMake 3.22+** and a C++20 compiler (MSVC / Clang-CL / GCC / AppleClang)
-- **JUCE 8** (fetched automatically via CMake `FetchContent`, or pass `-DJUCE_SOURCE_DIR=/path/to/JUCE`)
-
-### Configure & Build
+Requires CMake 3.22+ and a C++20 compiler (MSVC, Clang-CL, GCC, or AppleClang). Formats default to VST3 and Standalone, plus AU on macOS. JUCE 8.0.9 is fetched from GitHub unless `-DJUCE_SOURCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-Outputs:
-- **VST3:** `build/OpenAM_TX802_artefacts/Release/VST3/OpenAM TX802.vst3`
-- **Standalone:** `build/OpenAM_TX802_artefacts/Release/Standalone/OpenAM TX802.exe`
-- **Hardware Verification Suite:** `build/test_tx802_hw` (pass path to your XB224 v1.5 `.bin` ROM to run all 6 CPU, firmware boot, `TEST-01 RAM` diagnostics, front-panel matrix, pitch calibration, and SRAM persistence tests)
+Outputs are written under `build/OpenAM_TX802_artefacts/Release/` (`VST3/OpenAM-TX802.vst3`, `AU/OpenAM-TX802.component` on macOS, and `Standalone/OpenAM-TX802`).
 
----
+### Running tests
+
+```bash
+./build/test_tx802_hw /path/to/XB224_v1.5.bin
+```
+
+Runs the 6-part hardware test suite covering CPU instructions, firmware boot, `TEST-01 RAM` diagnostics, front-panel matrix, pitch calibration, and SRAM persistence.
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
-
-*Yamaha, TX802, and DX7 are trademarks of Yamaha Corporation. OpenAM TX802 is an independent clean-room hardware emulation project not affiliated with or endorsed by Yamaha Corporation.*
+Licensed under the [MIT License](LICENSE). Yamaha, TX802, and DX7 are trademarks of Yamaha Corporation and are used solely for factual reference.
