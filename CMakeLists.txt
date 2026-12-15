@@ -1,0 +1,138 @@
+cmake_minimum_required(VERSION 3.22)
+project(OpenAM_TX802 VERSION 1.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
+# Hardware emulation core library (zero UI/JUCE dependencies)
+add_library(tx802_core STATIC
+    src/hw/HD63B03Y.h
+    src/hw/HD63B03Y.cpp
+    src/hw/HD44780.h
+    src/hw/HD44780.cpp
+    src/hw/CompanionDataRom.h
+    src/hw/CompanionDataRom.cpp
+    src/hw/TX802Board.h
+    src/hw/TX802Board.cpp
+    src/dsp/FMVoiceBank.h
+    src/dsp/FMVoiceBank.cpp
+    src/dsp/YM2604_OPS2.h
+    src/dsp/YM2604_OPS2.cpp
+)
+target_include_directories(tx802_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# Headless hardware verification test
+add_executable(test_tx802_hw tests/test_tx802_hw.cpp)
+target_link_libraries(test_tx802_hw PRIVATE tx802_core)
+
+option(TX802_BUILD_PLUGIN "Build VST3 & Standalone JUCE 8 plugin" ON)
+
+if(TX802_BUILD_PLUGIN)
+    set(JUCE_SOURCE_DIR "" CACHE PATH "Optional path to local JUCE 8 source tree")
+    if(JUCE_SOURCE_DIR AND EXISTS "${JUCE_SOURCE_DIR}/CMakeLists.txt")
+        message(STATUS "Using local JUCE at: ${JUCE_SOURCE_DIR}")
+        add_subdirectory("${JUCE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/juce" EXCLUDE_FROM_ALL)
+    else()
+        include(FetchContent)
+        FetchContent_Declare(
+            JUCE
+            GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+            GIT_TAG 8.0.9
+            GIT_SHALLOW TRUE
+        )
+        FetchContent_MakeAvailable(JUCE)
+    endif()
+
+    set(TX802_FORMATS VST3 Standalone)
+    if(APPLE)
+        list(APPEND TX802_FORMATS AU)
+    endif()
+
+    juce_add_plugin(OpenAM_TX802
+        COMPANY_NAME "OpenAM"
+        COMPANY_WEBSITE "https://github.com/alanmarcero/OpenAM-TX802"
+        IS_SYNTH TRUE
+        NEEDS_MIDI_INPUT TRUE
+        NEEDS_MIDI_OUTPUT TRUE
+        IS_MIDI_EFFECT FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        COPY_PLUGIN_AFTER_BUILD FALSE
+        PLUGIN_MANUFACTURER_CODE OpAm
+        PLUGIN_CODE T802
+        FORMATS ${TX802_FORMATS}
+        PRODUCT_NAME "OpenAM TX802"
+        VST3_CATEGORIES Instrument Synth
+    )
+
+    target_sources(OpenAM_TX802 PRIVATE
+        src/plugin/PluginProcessor.h
+        src/plugin/PluginProcessor.cpp
+        src/plugin/LcdComponent.h
+        src/plugin/LcdComponent.cpp
+        src/plugin/AlgorithmDisplay.h
+        src/plugin/AlgorithmDisplay.cpp
+        src/plugin/MiniKeyboard.h
+        src/plugin/MiniKeyboard.cpp
+        src/plugin/PluginEditor.h
+        src/plugin/PluginEditor.cpp
+    )
+
+    target_compile_definitions(OpenAM_TX802 PUBLIC
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_REPORT_APP_USAGE=0
+    )
+
+    target_link_libraries(OpenAM_TX802 PRIVATE
+        tx802_core
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
+
+    # Offscreen screenshot & UI verification tool
+    juce_add_console_app(render_screenshot PRODUCT_NAME "OpenAM_TX802_Shot")
+    target_sources(render_screenshot PRIVATE
+        tools/render_screenshot.cpp
+        src/plugin/PluginProcessor.h
+        src/plugin/PluginProcessor.cpp
+        src/plugin/LcdComponent.h
+        src/plugin/LcdComponent.cpp
+        src/plugin/AlgorithmDisplay.h
+        src/plugin/AlgorithmDisplay.cpp
+        src/plugin/MiniKeyboard.h
+        src/plugin/MiniKeyboard.cpp
+        src/plugin/PluginEditor.h
+        src/plugin/PluginEditor.cpp
+    )
+    target_compile_definitions(render_screenshot PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_REPORT_APP_USAGE=0
+        JucePlugin_Name="OpenAM TX802"
+        JucePlugin_IsSynth=1
+        JucePlugin_WantsMidiInput=1
+        JucePlugin_ProducesMidiOutput=1
+        JucePlugin_IsMidiEffect=0
+        JucePlugin_EditorRequiresKeyboardFocus=1
+    )
+    target_link_libraries(render_screenshot PRIVATE
+        tx802_core
+        juce::juce_audio_utils
+        juce::juce_audio_processors
+        juce::juce_gui_extra
+        juce::juce_dsp
+    )
+endif()
