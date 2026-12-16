@@ -835,27 +835,62 @@ void TX802Board::swapTgVoices(int tgA0to7, int tgB0to7) {
     syncTgVoiceToSynth(b);
 }
 
-std::string TX802Board::currentPerformanceName() const {
-    std::string s;
-    s.reserve(20);
-    for (int i = 0; i < 20; ++i) {
-        uint8_t c = sram_[0x1860 + i];
-        s.push_back((c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ');
+void TX802Board::setActivePerformanceIndexDirect(int idx0to63) {
+    sram_[0x597D - 0x2000] = static_cast<uint8_t>(std::clamp(idx0to63, 0, 63));
+}
+
+void TX802Board::copyPerformanceName(int idx0to63, char* dst, size_t dstSize) const noexcept {
+    if (dst == nullptr || dstSize == 0) return;
+    const int idx = std::clamp(idx0to63, 0, 63);
+    const size_t off = (0x4066 - 0x2000) + static_cast<size_t>(idx) * 84 + 64;
+    const size_t n = std::min<size_t>(dstSize - 1, 20);
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t c = sram_[off + i];
+        dst[i] = (c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ';
     }
-    return s;
+    dst[n] = '\0';
+}
+
+void TX802Board::copyCurrentPerformanceName(char* dst, size_t dstSize) const noexcept {
+    if (dst == nullptr || dstSize == 0) return;
+    const size_t n = std::min<size_t>(dstSize - 1, 20);
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t c = sram_[0x1860 + i];
+        dst[i] = (c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ';
+    }
+    dst[n] = '\0';
+}
+
+void TX802Board::copyTgVoiceName(int tg0to7, char* dst, size_t dstSize) const noexcept {
+    if (dst == nullptr || dstSize == 0) return;
+    const int tg = std::clamp(tg0to7, 0, 7);
+    const int master = tgGroupMaster(tg);
+    const uint8_t* buf = &sram_[static_cast<size_t>(master) * 0x200];
+    const size_t n = std::min<size_t>(dstSize - 1, 10);
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t c = buf[0x91 + i];
+        dst[i] = (c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ';
+    }
+    dst[n] = '\0';
+}
+
+void TX802Board::copyRomVersion(char* dst, size_t dstSize) const noexcept {
+    if (dst == nullptr || dstSize == 0) return;
+    const size_t n = std::min(dstSize - 1, romVersion_.size());
+    if (n > 0) std::memcpy(dst, romVersion_.data(), n);
+    dst[n] = '\0';
+}
+
+std::string TX802Board::currentPerformanceName() const {
+    char tmp[21]{};
+    copyCurrentPerformanceName(tmp, sizeof(tmp));
+    return std::string(tmp);
 }
 
 std::string TX802Board::tgVoiceName(int tg0to7) const {
-    int tg = std::clamp(tg0to7, 0, 7);
-    int master = tgGroupMaster(tg);
-    const uint8_t* buf = &sram_[master * 0x200];
-    std::string s;
-    s.reserve(10);
-    for (int i = 0; i < 10; ++i) {
-        uint8_t c = buf[0x91 + i]; // Offset $91..$9A = 10-char voice name
-        s.push_back((c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ');
-    }
-    return s;
+    char tmp[11]{};
+    copyTgVoiceName(tg0to7, tmp, sizeof(tmp));
+    return std::string(tmp);
 }
 
 uint8_t TX802Board::tgMidiChannel(int tg0to7) const {
@@ -878,30 +913,41 @@ uint8_t TX802Board::tgGroupMaster(int tg0to7) const {
     return sram_[0x1800 + std::clamp(tg0to7, 0, 7)] & 7;
 }
 
-TX802Board::VoiceInspector TX802Board::inspectTgVoice(int tg0to7) const {
-    VoiceInspector vi;
-    int tg = std::clamp(tg0to7, 0, 7);
-    int master = tgGroupMaster(tg);
-    const uint8_t* buf = &sram_[master * 0x200];
+void TX802Board::inspectTgVoiceFixed(int tg0to7, char* voiceNameDst, size_t voiceNameSize,
+                                     uint8_t& algorithm, uint8_t& feedback, uint8_t& opEnableMask,
+                                     uint8_t& lfoWave, uint8_t& lfoSpeed, bool& monoMode,
+                                     std::array<VoiceInspector::OpInfo, 6>& ops) const noexcept {
+    const int tg = std::clamp(tg0to7, 0, 7);
+    const int master = tgGroupMaster(tg);
+    const uint8_t* buf = &sram_[static_cast<size_t>(master) * 0x200];
 
-    vi.voiceName = tgVoiceName(tg);
-    vi.algorithm = buf[0x86] & 0x1F;
-    vi.feedback  = buf[0x87] & 0x07;
-    vi.opEnableMask = buf[0x9B] & 0x3F;
-    vi.lfoSpeed  = buf[0x89] & 0x7F;
-    vi.lfoWave   = buf[0x8E] & 0x07;
-    vi.monoMode  = (buf[0xAC] & 1) != 0;
+    copyTgVoiceName(tg, voiceNameDst, voiceNameSize);
+    algorithm = buf[0x86] & 0x1F;
+    feedback  = buf[0x87] & 0x07;
+    opEnableMask = buf[0x9B] & 0x3F;
+    lfoSpeed  = buf[0x89] & 0x7F;
+    lfoWave   = buf[0x8E] & 0x07;
+    monoMode  = (buf[0xAC] & 1) != 0;
 
     for (int i = 0; i < 6; ++i) {
         const uint8_t* o = buf + i * 21;
-        vi.ops[i].r1   = o[0];
-        vi.ops[i].r4   = o[3];
-        vi.ops[i].ol   = o[16];
-        vi.ops[i].mode = o[17] & 1;
-        vi.ops[i].fc   = o[18] & 0x1F;
-        vi.ops[i].ff   = o[19] & 0x7F;
-        vi.ops[i].det  = o[20] & 0x0F;
+        ops[static_cast<size_t>(i)].r1   = o[0];
+        ops[static_cast<size_t>(i)].r4   = o[3];
+        ops[static_cast<size_t>(i)].ol   = o[16];
+        ops[static_cast<size_t>(i)].mode = o[17] & 1;
+        ops[static_cast<size_t>(i)].fc   = o[18] & 0x1F;
+        ops[static_cast<size_t>(i)].ff   = o[19] & 0x7F;
+        ops[static_cast<size_t>(i)].det  = o[20] & 0x0F;
     }
+}
+
+TX802Board::VoiceInspector TX802Board::inspectTgVoice(int tg0to7) const {
+    VoiceInspector vi;
+    char nm[12]{};
+    inspectTgVoiceFixed(tg0to7, nm, sizeof(nm),
+                        vi.algorithm, vi.feedback, vi.opEnableMask,
+                        vi.lfoWave, vi.lfoSpeed, vi.monoMode, vi.ops);
+    vi.voiceName = nm;
     return vi;
 }
 

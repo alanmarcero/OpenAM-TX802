@@ -37,17 +37,19 @@ bool runVerifyUiSuite() {
             return fail("Stereo main + 4 stereo TG aux buses should be supported");
     }
 
-    // 3. Mono buffer processBlock safety (zero crash / finite output)
+    // 3. Mono buffer processBlock safety — both 128 and 2048 (>1024) samples!
     {
-        juce::AudioBuffer<float> monoBuf(1, 128);
-        juce::MidiBuffer mb;
-        mb.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
-        mb.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 16);
-        mb.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 32);
-        proc.processBlock(monoBuf, mb);
-        for (int i = 0; i < 128; ++i) {
-            if (!std::isfinite(monoBuf.getSample(0, i)))
-                return fail("Non-finite sample in mono processBlock");
+        for (int n : {128, 2048}) {
+            juce::AudioBuffer<float> monoBuf(1, n);
+            juce::MidiBuffer mb;
+            mb.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            mb.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 16);
+            mb.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 32);
+            proc.processBlock(monoBuf, mb);
+            for (int i = 0; i < n; ++i) {
+                if (!std::isfinite(monoBuf.getSample(0, i)))
+                    return fail("Non-finite sample in mono processBlock");
+            }
         }
     }
 
@@ -163,6 +165,95 @@ bool runVerifyUiSuite() {
         if (!proc.exportCurrentVoiceSysex(tmpSyx) || tmpSyx.getSize() != 163)
             return fail("exportCurrentVoiceSysex must produce 163-byte Yamaha VCED SysEx");
         tmpSyx.deleteFile();
+    }
+
+    // 6b. Regression: Virtual RAM4 Cartridge .syx load without ROM must NOT self-deadlock on boardMutex_!
+    {
+        const auto cartSyx = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("tx802_cart_deadlock_test.syx");
+        std::vector<uint8_t> vmem(4104, 0);
+        vmem[0] = 0xF0; vmem[1] = 0x43; vmem[2] = 0x00; vmem[3] = 0x09; vmem[4] = 0x20; vmem[5] = 0x00;
+        vmem[4103] = 0xF7;
+        cartSyx.replaceWithData(vmem.data(), vmem.size());
+        juce::String msg;
+        const bool ok = proc.loadFileFromDisk(cartSyx, msg);
+        cartSyx.deleteFile();
+        if (!ok)
+            return fail("Loading 4104-byte Virtual RAM4 cartridge .syx without ROM failed (or deadlocked)");
+    }
+
+    // 6c. Regression: lockMasterSection preserved across setStateInformation when incoming blob has lock=false
+    {
+        juce::MemoryBlock unlockedState;
+        auto s0 = proc.extendedSettings();
+        s0.rt.lockMasterSection = false;
+        s0.rt.masterVolumeDb = 0.0f;
+        s0.rt.limiterMode = static_cast<int>(suite::SafetyLimiter::Mode::SoftClip);
+        proc.applyExtendedSettings(s0);
+        if (auto* p = proc.apvts().getParameter("masterGain")) p->setValueNotifyingHost(p->convertTo0to1(1.0f));
+        proc.getStateInformation(unlockedState);
+
+        auto sLocked = proc.extendedSettings();
+        sLocked.rt.lockMasterSection = true;
+        sLocked.rt.masterVolumeDb = -6.0f;
+        sLocked.rt.limiterMode = static_cast<int>(suite::SafetyLimiter::Mode::Brickwall);
+        proc.applyExtendedSettings(sLocked);
+        if (auto* p = proc.apvts().getParameter("masterGain")) p->setValueNotifyingHost(p->convertTo0to1(0.45f));
+
+        proc.setStateInformation(unlockedState.getData(), static_cast<int>(unlockedState.getSize()));
+        const auto& after = proc.extendedSettings().rt;
+        const float mgAfter = proc.apvts().getRawParameterValue("masterGain")->load();
+        if (!after.lockMasterSection || std::abs(after.masterVolumeDb - (-6.0f)) > 0.05f
+            || after.limiterMode != static_cast<int>(suite::SafetyLimiter::Mode::Brickwall)
+            || std::abs(mgAfter - 0.45f) > 0.02f)
+            return fail("lockMasterSection failed to protect master volume/limiter across setStateInformation");
+
+        sLocked.rt.lockMasterSection = false;
+        proc.applyExtendedSettings(sLocked);
+
+        // Locked parameter preserved on clipboard paste, but still undoable via performUndo()
+        if (auto* p = proc.apvts().getParameter("stereoWidth")) p->setValueNotifyingHost(p->convertTo0to1(0.30f));
+        proc.copyPatchToClipboard();
+        if (auto* p = proc.apvts().getParameter("stereoWidth")) p->setValueNotifyingHost(p->convertTo0to1(1.10f));
+        proc.pushUndoSnapshot();
+        proc.midiCc().setLocked("stereoWidth", true);
+        proc.pastePatchFromClipboard();
+        if (std::abs(proc.apvts().getRawParameterValue("stereoWidth")->load() - 1.10f) > 0.02f)
+            return fail("Locked stereoWidth was overwritten by pastePatchFromClipboard");
+        if (auto* p = proc.apvts().getParameter("stereoWidth")) p->setValueNotifyingHost(p->convertTo0to1(0.80f));
+        proc.pushUndoSnapshot();
+        proc.performUndo();
+        if (std::abs(proc.apvts().getRawParameterValue("stereoWidth")->load() - 1.10f) > 0.02f)
+            return fail("Undo failed to restore user's own edit to locked stereoWidth");
+        proc.midiCc().setLocked("stereoWidth", false);
+    }
+
+    // 6d. Regression: LastSessionState restart recall + setCurrentProgram without ROM
+    {
+        const auto tmpSess = juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile("tx802_session_test_" + juce::String::toHexString(juce::Random::getSystemRandom().nextInt64()) + ".bin");
+        {
+            tx802::OpenAMTX802Processor pA;
+            pA.lastSessionForTesting().enableForTesting(tmpSess);
+            pA.setCurrentProgram(5);
+            if (pA.getCurrentProgram() != 5)
+                return fail("setCurrentProgram(5) without ROM did not update getCurrentProgram()");
+            if (auto* p = pA.apvts().getParameter("stereoWidth"))
+                p->setValueNotifyingHost(p->convertTo0to1(0.62f));
+            if (!pA.lastSessionForTesting().isDirty())
+                return fail("LastSessionState not marked dirty on param/program change");
+        }
+        if (!tmpSess.existsAsFile())
+            return fail("LastSessionState failed to flush on ~OpenAMTX802Processor()");
+        {
+            tx802::OpenAMTX802Processor pB;
+            pB.lastSessionForTesting().enableForTesting(tmpSess);
+            if (pB.getCurrentProgram() != 5)
+                return fail("LastSessionState restart did not recall Performance index 5");
+            const float sw = pB.apvts().getRawParameterValue("stereoWidth")->load();
+            if (std::abs(sw - 0.62f) > 0.02f)
+                return fail("LastSessionState restart did not recall stereoWidth");
+        }
+        tmpSess.deleteFile();
     }
 
     // 7. Editor lifecycle: aspect-locked resize, collapsible keyboard, QWERTY default OFF, overlays

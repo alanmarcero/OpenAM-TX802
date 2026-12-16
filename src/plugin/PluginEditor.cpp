@@ -1680,6 +1680,10 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
                     if (f != juce::File()) processor_.exportPatchPackZip(f);
                 });
         };
+        cb.onCreateUserBank = [this](const juce::String& n) { processor_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onRenameUserBank = [this](const juce::String& id, const juce::String& n) { processor_.renameUserPatchBank(id, n); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onDuplicateUserBank = [this](const juce::String& id) { processor_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
+        cb.onDeleteUserBank = [this](const juce::String& id) { processor_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
         cb.onLoadCartridge = [this](const juce::String&) { openFileChooser(); };
         cb.onClose = [this] { setOverlayMode(0); };
 
@@ -1810,7 +1814,9 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
         processor_.midiPanic();
         return true;
     }
-    if (!processor_.extendedSettings().qwertyCaptureEnabled)
+    const bool qwertyOn = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+                       || processor_.extendedSettings().qwertyCaptureEnabled;
+    if (!qwertyOn)
         return false;
 
     int c = key.getKeyCode();
@@ -1835,7 +1841,9 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenAMTX802Editor::keyStateChanged(bool) {
-    if (!processor_.extendedSettings().qwertyCaptureEnabled)
+    const bool qwertyOn = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+                       || processor_.extendedSettings().qwertyCaptureEnabled;
+    if (!qwertyOn)
         return false;
     static constexpr int keys[] = {'Z','S','X','D','C','V','G','B','H','N','J','M',','};
     for (int kc : keys) {
@@ -1859,9 +1867,12 @@ void OpenAMTX802Editor::refreshFromProcessor() {
     snap_ = processor_.getUiSnapshot();
     if (faceplate_) faceplate_->updateFromSnapshot(snap_, statusBanner_);
     if (toolbar_) {
+        const auto& ext = processor_.extendedSettings();
         toolbar_->setPatchDisplay(processor_.currentPatchDisplayName(), processor_.isPatchDirty());
         toolbar_->setUndoState(processor_.undoManager().canUndo(), processor_.undoManager().canRedo());
         toolbar_->setAbState(processor_.abCompare().activeSlot());
+        toolbar_->setMasterState(ext.rt.masterVolumeDb, ext.rt.limiterMode, ext.rt.lockMasterSection);
+        toolbar_->setPostFxActive(ext.rt.postFx.enabled);
         toolbar_->updateTelemetry(snap_.peakL, snap_.peakR, snap_.grDb, snap_.clipped,
                                   snap_.totalActiveVoices, snap_.cpuPct);
     }

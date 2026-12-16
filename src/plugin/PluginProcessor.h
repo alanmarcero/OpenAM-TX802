@@ -92,6 +92,10 @@ public:
     void rebuildPatchBanks();
     bool loadPatchRecord(const suite::PatchRecord& rec);
     bool saveCurrentUserPatch(const juce::String& name, const juce::String& category);
+    bool createUserPatchBank(const juce::String& name);
+    bool renameUserPatchBank(const juce::String& bankId, const juce::String& newName);
+    bool duplicateUserPatchBank(const juce::String& bankId);
+    bool deleteUserPatchBank(const juce::String& bankId);
     void initCurrentPatch();
     void revertCurrentPatch();
     void mutateCurrentPatch(float amount01);
@@ -159,8 +163,9 @@ public:
     // Access board for offscreen test/screenshot tools
     void lockAndRunBoard(std::function<void(TX802Board&)> fn);
 
-    // Helper for regression tests verifying streaming MidiOutFramer
+    // Helper for regression tests verifying streaming MidiOutFramer and LastSessionState
     void injectRawMidiOutByteForTest(uint8_t b) { midiOutRing_.push(b); }
+    suite::LastSessionState& lastSessionForTesting() { return lastSession_; }
 
 private:
     struct UiCmd {
@@ -242,7 +247,7 @@ private:
     void publishSnapshotLocked(float peakL, float peakR, float grDb, bool clipped, float cpuPct);
     void buildShowcaseSnapshot(UiSnapshotPod& pod) const;
     juce::MemoryBlock capturePatchStateBlock();
-    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+    void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
     void updateLatencyOnMessageThread();
     juce::File userBanksDir() const;
     juce::File defaultSettingsFile() const;
@@ -268,6 +273,7 @@ private:
     std::array<std::atomic<bool>, 32> latchedKeys_{};
     juce::String loadedRomPath_;
     juce::String loadedRomName_;
+    std::array<char, 64> loadedRomNameBuf_{};
     juce::String romSha256Hex_;
     juce::String romCrc32Hex_;
     juce::String activePatchName_{"01 TX802 STEREO E.PIANO"};
@@ -284,7 +290,7 @@ private:
     bool testChordActive_ = false;
     static constexpr std::array<uint8_t, 4> kTestChordNotes = {60, 64, 67, 71};
     std::array<bool, 128> activeMidiNotes_{};
-    std::array<std::vector<float>, 8> tgBufs_;
+    std::vector<float> monoScratchR_;
 
     // DAW playhead MIDI clock bridge (24 PPQN)
     bool lastHostPlaying_ = false;
