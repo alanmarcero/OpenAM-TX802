@@ -1614,6 +1614,7 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
         const bool prevLock = extSettings_.rt.lockMasterSection;
         const float prevMasterDb = extSettings_.rt.masterVolumeDb;
         const int prevLimiterMode = extSettings_.rt.limiterMode;
+        const float prevLimiterCeilingDb = extSettings_.rt.limiterCeilingDb;
         const float savedMasterGain = apvts_.getRawParameterValue("masterGain")->load();
         if (isV2) {
             if (auto* apvtsXml = xml->getChildByName(apvts_.state.getType())) {
@@ -1627,6 +1628,7 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
                     extSettings_.rt.lockMasterSection = true;
                     extSettings_.rt.masterVolumeDb = prevMasterDb;
                     extSettings_.rt.limiterMode = prevLimiterMode;
+                    extSettings_.rt.limiterCeilingDb = prevLimiterCeilingDb;
                 }
                 rtSettingsBuf_.publish(extSettings_.rt);
                 updateLatencyOnMessageThread();
@@ -1643,7 +1645,7 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
             midiCc_.restoreState(vt);
         }
 
-        if (prevLock || extSettings_.rt.lockMasterSection) {
+        if (prevLock) {
             if (auto* p = apvts_.getParameter("masterGain"))
                 p->setValueNotifyingHost(p->convertTo0to1(savedMasterGain));
         }

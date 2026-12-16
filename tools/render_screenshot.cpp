@@ -1,5 +1,6 @@
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/plugin/PluginEditor.h"
+#include "../src/suite/WavDragButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 #include <iostream>
@@ -196,16 +197,55 @@ bool runVerifyUiSuite() {
         sLocked.rt.lockMasterSection = true;
         sLocked.rt.masterVolumeDb = -6.0f;
         sLocked.rt.limiterMode = static_cast<int>(suite::SafetyLimiter::Mode::Brickwall);
+        sLocked.rt.limiterCeilingDb = -2.5f;
         proc.applyExtendedSettings(sLocked);
         if (auto* p = proc.apvts().getParameter("masterGain")) p->setValueNotifyingHost(p->convertTo0to1(0.45f));
+
+        // Save a locked project snapshot to verify cold recall into an unlocked instance preserves masterGain
+        juce::MemoryBlock lockedState;
+        proc.getStateInformation(lockedState);
 
         proc.setStateInformation(unlockedState.getData(), static_cast<int>(unlockedState.getSize()));
         const auto& after = proc.extendedSettings().rt;
         const float mgAfter = proc.apvts().getRawParameterValue("masterGain")->load();
         if (!after.lockMasterSection || std::abs(after.masterVolumeDb - (-6.0f)) > 0.05f
             || after.limiterMode != static_cast<int>(suite::SafetyLimiter::Mode::Brickwall)
+            || std::abs(after.limiterCeilingDb - (-2.5f)) > 0.05f
             || std::abs(mgAfter - 0.45f) > 0.02f)
-            return fail("lockMasterSection failed to protect master volume/limiter across setStateInformation");
+            return fail("lockMasterSection failed to protect master volume/limiter/ceiling across setStateInformation");
+
+        {
+            tx802::OpenAMTX802Processor freshProc;
+            freshProc.setStateInformation(lockedState.getData(), static_cast<int>(lockedState.getSize()));
+            if (!freshProc.extendedSettings().rt.lockMasterSection
+                || std::abs(freshProc.apvts().getRawParameterValue("masterGain")->load() - 0.45f) > 0.02f
+                || std::abs(freshProc.extendedSettings().rt.limiterCeilingDb - (-2.5f)) > 0.05f)
+                return fail("Reopening a locked-master project into a fresh unlocked instance clobbered masterGain");
+        }
+
+        // Regression: WavDragButton / MidiDragButton overwrite cleanly without appending to existing files
+        {
+            juce::AudioBuffer<float> wavBuf(2, 256);
+            wavBuf.clear();
+            const auto f1 = suite::WavDragButton::writeTempWav("tx802_overwrite_test", wavBuf, 48000.0);
+            const auto sz1 = f1.getSize();
+            const auto f2 = suite::WavDragButton::writeTempWav("tx802_overwrite_test", wavBuf, 48000.0);
+            const auto sz2 = f2.getSize();
+            f2.deleteFile();
+            if (sz1 <= 44 || sz2 != sz1)
+                return fail("WavDragButton::writeTempWav appended instead of overwriting");
+
+            juce::MidiMessageSequence seq;
+            seq.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0.0);
+            seq.addEvent(juce::MidiMessage::noteOff(1, 60), 240.0);
+            const auto m1 = suite::MidiDragButton::writeTempMidi("tx802_overwrite_test", seq, 120.0);
+            const auto msz1 = m1.getSize();
+            const auto m2 = suite::MidiDragButton::writeTempMidi("tx802_overwrite_test", seq, 120.0);
+            const auto msz2 = m2.getSize();
+            m2.deleteFile();
+            if (msz1 <= 14 || msz2 != msz1)
+                return fail("MidiDragButton::writeTempMidi appended instead of overwriting");
+        }
 
         sLocked.rt.lockMasterSection = false;
         proc.applyExtendedSettings(sLocked);
