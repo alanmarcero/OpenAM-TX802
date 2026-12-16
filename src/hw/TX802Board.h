@@ -44,9 +44,27 @@ public:
     bool loadProgramRom(const std::vector<uint8_t>& romData);
     bool isRomLoaded() const { return romLoaded_; }
     const std::string& romVersionString() const { return romVersion_; }
+    const std::array<uint8_t, PROG_ROM_SIZE>& programRomBytes() const { return progRom_; }
 
     // Optional: load original 32 KB IC7/IC10 Data ROM (otherwise uses built-in clean-room ROM)
     bool loadCompanionDataRom(const std::vector<uint8_t>& data);
+
+    // Optional: load Virtual RAM4 Cartridge voice bank (32 or 64 packed voices, or 4104-byte DX7 VMEM .syx)
+    bool loadVirtualCartridge(const std::vector<uint8_t>& data);
+    bool hasVirtualCartridge() const { return virtualCartLoaded_; }
+    int virtualCartVoiceCount() const { return virtualCartCount_; }
+    std::string getCartridgeVoiceName(int idx0to63) const;
+    std::string getInternalVoiceName(int idx0to63) const;
+    std::string getPresetVoiceName(int bank0or1, int idx0to63) const;
+
+    // Load a voice directly into TG edit buffer (sourceKind: 0=Internal, 1=PresetA, 2=PresetB, 3=Cartridge)
+    bool loadVoiceIntoTg(int tg0to7, int sourceKind, int voiceIdx0to63);
+
+    // Performance / MIDI / Clock controls
+    void setTurboMidi(bool enabled) { turboMidi_ = enabled; }
+    bool isTurboMidi() const { return turboMidi_; }
+    void setClockScale(double pct);
+    double clockScalePct() const { return clockScale_ * 100.0; }
 
     // Initialize 24 KB SRAM with factory Performances, Voices, System Setup, and Microtunings
     void initializeFactorySram();
@@ -56,6 +74,7 @@ public:
 
     // Advance CPU + audio in lockstep for `numSamples` stereo frames at `sampleRate`
     void processAudio(float* outL, float* outR, int numSamples, double sampleRate);
+    void processAudioMulti(float* outL, float* outR, float* const tgOut[8], int numSamples, double sampleRate);
 
     // Advance CPU only for `milliseconds` (useful for headless boot/UI tests)
     void runMilliseconds(double ms);
@@ -80,6 +99,26 @@ public:
     // Battery-backed 24 KB SRAM serialization for DAW state save/restore
     std::vector<uint8_t> saveSramState() const;
     bool loadSramState(const std::vector<uint8_t>& state);
+
+    // Live unsaved edit-buffer snapshot (TG1..8 voice edit buffers + active performance edit buffer + UI state)
+    static constexpr size_t LIVE_EDIT_SIZE = 4096 + 116 + 48;
+    std::vector<uint8_t> saveLiveEditBuffer() const;
+    bool loadLiveEditBuffer(const std::vector<uint8_t>& buf);
+
+    // Export active TG's live 6-op voice as a spec-compliant 163-byte Yamaha DX7/TX802 VCED SysEx
+    bool exportSingleVoiceSysex(int tg0to7, std::vector<uint8_t>& out) const;
+
+    // Interactive 6-Op FM voice editor mutations (writes active TG SRAM edit buffer + syncs OPS2 immediately)
+    enum class VoiceField : uint8_t {
+        Algorithm = 0, Feedback, OpEnableMask,
+        OpOl, OpFc, OpFf, OpR1, OpR4
+    };
+    void setTgVoiceParam(int tg0to7, int opIdx0to5, VoiceField field, uint8_t value);
+    void copyOperator(int tg0to7, int srcOp0to5, int dstOp0to5);
+    void swapOperators(int tg0to7, int opA0to5, int opB0to5);
+    void copyTgVoice(int srcTg0to7, int dstTg0to7);
+    void swapTgVoices(int tgA0to7, int tgB0to7);
+    void syncTgVoiceToSynth(int tg0to7);
 
     // Quick-access helpers inspecting live TX802 SRAM state (read-only)
     uint8_t currentPerformanceNumber() const { return sram_[0x597D - 0x2000]; } // 0..63
@@ -157,9 +196,16 @@ private:
     };
     std::vector<ScheduledRelease> scheduledReleases_;
 
-    // Paced MIDI RX FIFO -> SCI UART (1 byte per 640 CPU cycles = 31,250 bps)
+    // Paced MIDI RX FIFO -> SCI UART (1 byte per 640 CPU cycles = 31,250 bps, or 48 cycles in Turbo mode)
     std::deque<uint8_t> midiRxFifo_;
     uint64_t nextMidiRxCycle_ = 0;
+    bool turboMidi_ = false;
+    double clockScale_ = 1.0;
+
+    // Virtual RAM4 Cartridge slot (up to 64 packed 128-byte DX7/TX802 voices)
+    std::array<uint8_t, 64 * 128> virtualCart_{};
+    int virtualCartCount_ = 0;
+    bool virtualCartLoaded_ = false;
 
     // Fractional CPU cycle accumulator across audio blocks
     double cpuCycleAccum_ = 0.0;

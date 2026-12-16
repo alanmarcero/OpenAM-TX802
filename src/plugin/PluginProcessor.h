@@ -1,10 +1,25 @@
 #pragma once
 
 #include "../hw/TX802Board.h"
+#include "../suite/AbSlots.h"
+#include "../suite/ExtendedSettings.h"
+#include "../suite/ExtendedSettingsDialog.h"
+#include "../suite/LastSessionState.h"
+#include "../suite/LockFreeQueue.h"
+#include "../suite/MidiCcMapping.h"
+#include "../suite/MidiOutFramer.h"
+#include "../suite/ParameterUndo.h"
+#include "../suite/PatchBankManager.h"
+#include "../suite/PostFxRack.h"
+#include "../suite/SafetyLimiter.h"
+#include "../suite/StandaloneAudioBridge.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
+#include <functional>
+#include <mutex>
 #include <string>
+#include <vector>
 
 namespace tx802 {
 
@@ -37,6 +52,15 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState& apvts() { return apvts_; }
+    MidiCcMapping& midiCc() { return midiCc_; }
+    const MidiCcMapping& midiCc() const { return midiCc_; }
+    suite::PatchBankManager& patchManager() { return patchManager_; }
+    suite::StateUndoManager& undoManager() { return undoMgr_; }
+    suite::AbCompareSlots& abCompare() { return abSlots_; }
+    const suite::MtsEspClient& mtsClient() const { return mtsClient_; }
+    const suite::ExtendedSettings& extendedSettings() const { return extSettings_; }
+    void applyExtendedSettings(const suite::ExtendedSettings& s);
+    void saveDefaultSettings();
 
     // Hardware actions invoked from UI
     bool autoDiscoverAndLoadRom();
@@ -56,6 +80,40 @@ public:
     void selectPerformance(int perfIndex0to63);
     void factoryResetSram();
     juce::StringArray getAllPerformanceNames();
+
+    // Interactive 6-Op FM voice editor & TG / Operator utilities
+    void setTgVoiceParam(int tg0to7, int opIdx0to5, TX802Board::VoiceField field, uint8_t value);
+    void copyOperator(int tg0to7, int srcOp0to5, int dstOp0to5);
+    void swapOperators(int tg0to7, int opA0to5, int opB0to5);
+    void copyTgVoice(int srcTg0to7, int dstTg0to7);
+    void swapTgVoices(int tgA0to7, int tgB0to7);
+
+    // Patch/Bank, Undo/Redo, A/B, SysEx/ZIP/NVRAM & WAV preview workflows
+    void rebuildPatchBanks();
+    bool loadPatchRecord(const suite::PatchRecord& rec);
+    bool saveCurrentUserPatch(const juce::String& name, const juce::String& category);
+    void initCurrentPatch();
+    void revertCurrentPatch();
+    void mutateCurrentPatch(float amount01);
+    void copyPatchToClipboard();
+    void pastePatchFromClipboard();
+    void selectAbSlot(int slot);
+    void copyActiveAbToOther();
+    void pushUndoSnapshot();
+    bool performUndo();
+    bool performRedo();
+    bool exportCurrentVoiceSysex(const juce::File& dest);
+    bool exportPatchPackZip(const juce::File& dest);
+    bool backupNvramToFile(const juce::File& dest);
+    bool restoreNvramFromFile(const juce::File& src);
+    bool loadVirtualCartridgeFile(const juce::File& file, juce::String& msg);
+    suite::HardwareRomInfo buildHardwareRomInfo();
+    juce::File renderPreviewWav();
+
+    // Patch dirty tracking & deterministic showcase mode (for headless screenshots without ROM)
+    bool isPatchDirty() const { return patchDirty_.load(std::memory_order_relaxed); }
+    juce::String currentPatchDisplayName() const;
+    void enablePreviewShowcase(bool enable);
 
     // Thread-safe UI snapshot
     struct TgInfo {
@@ -77,6 +135,9 @@ public:
         int totalActiveVoices = 0;
         float peakL = 0.0f;
         float peakR = 0.0f;
+        float grDb = 0.0f;
+        bool clipped = false;
+        float cpuPct = 0.0f;
         uint8_t currentPerf = 0;
         uint8_t currentMode = 0;
         uint8_t selectedTg = 0;
@@ -86,45 +147,152 @@ public:
         std::string romVersion;
         std::string romFileName;
         bool romLoaded = false;
+        bool previewShowcase = false;
         bool customDataRomLoaded = false;
         bool midiActivity = false;
         uint64_t subCpuCommands = 0;
         std::array<bool, 128> activeNotes{};
     };
 
-    UiSnapshot getUiSnapshot();
+    UiSnapshot getUiSnapshot() const;
 
     // Access board for offscreen test/screenshot tools
     void lockAndRunBoard(std::function<void(TX802Board&)> fn);
 
+    // Helper for regression tests verifying streaming MidiOutFramer
+    void injectRawMidiOutByteForTest(uint8_t b) { midiOutRing_.push(b); }
+
 private:
+    struct UiCmd {
+        enum class Type : uint8_t {
+            None = 0,
+            PanelKeyState,
+            PanelKeyPress,
+            ToggleLatch,
+            ClearLatches,
+            NoteOn,
+            NoteOff,
+            PitchBend,
+            ModWheel,
+            Panic,
+            TestChord,
+            SetVoiceParam,
+            CopyOp,
+            SwapOp,
+            CopyTg,
+            SwapTg
+        } type = Type::None;
+        int a = 0;
+        int b = 0;
+        int c = 0;
+        int d = 0;
+    };
+
+    // Zero-allocation POD snapshot transferred lock-free from Audio -> UI via TripleBuffer
+    struct TgInfoPod {
+        char voiceName[12]{};
+        uint8_t voiceNum = 0;
+        uint8_t rxCh = 16;
+        uint8_t outAssign = 3;
+        uint8_t volume = 95;
+        uint8_t groupMaster = 0;
+        float peak = 0.0f;
+        bool led = false;
+        int activeVoices = 0;
+    };
+
+    struct UiSnapshotPod {
+        HD44780::Snapshot lcd{};
+        std::array<TgInfoPod, 8> tgs{};
+        char inspectorVoiceName[12]{};
+        uint8_t inspectorAlgorithm = 0;
+        uint8_t inspectorFeedback = 0;
+        uint8_t inspectorOpMask = 0x3F;
+        uint8_t inspectorLfoWave = 0;
+        uint8_t inspectorLfoSpeed = 35;
+        bool inspectorMonoMode = false;
+        std::array<TX802Board::VoiceInspector::OpInfo, 6> inspectorOps{};
+        int totalActiveVoices = 0;
+        float peakL = 0.0f;
+        float peakR = 0.0f;
+        float grDb = 0.0f;
+        bool clipped = false;
+        float cpuPct = 0.0f;
+        uint8_t currentPerf = 0;
+        uint8_t currentMode = 0;
+        uint8_t selectedTg = 0;
+        uint8_t mixLatch1 = 0xFF;
+        uint8_t mixLatch2 = 0xFF;
+        char perfName[24]{};
+        char romVersion[32]{};
+        char romFileName[64]{};
+        bool romLoaded = false;
+        bool previewShowcase = false;
+        bool customDataRomLoaded = false;
+        bool midiActivity = false;
+        uint64_t subCpuCommands = 0;
+        std::array<bool, 128> activeNotes{};
+    };
+
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     bool tryLoadRomBytes(const std::vector<uint8_t>& bytes, const juce::String& sourceName, juce::String& msg);
     bool tryLoadZipArchive(const juce::File& zipFile, juce::String& msg);
-    void captureSnapshotLocked();
+    void enqueueUiCmd(const UiCmd& cmd);
+    void drainUiCommandsLocked();
+    void publishSnapshotLocked(float peakL, float peakR, float grDb, bool clipped, float cpuPct);
+    void buildShowcaseSnapshot(UiSnapshotPod& pod) const;
+    juce::MemoryBlock capturePatchStateBlock();
+    void applyPatchStateBlock(const juce::MemoryBlock& mb);
+    void updateLatencyOnMessageThread();
+    juce::File userBanksDir() const;
+    juce::File defaultSettingsFile() const;
 
     juce::AudioProcessorValueTreeState apvts_;
-    juce::CriticalSection boardLock_;
-    TX802Board board_;
+    MidiCcMapping midiCc_;
+    suite::PatchBankManager patchManager_;
+    suite::StateUndoManager undoMgr_;
+    suite::AbCompareSlots abSlots_;
+    suite::ExtendedSettings extSettings_;
+    suite::MtsEspClient mtsClient_;
+    suite::PostFxRack postFx_;
+    suite::SafetyLimiter limiter_;
 
-    std::array<bool, 32> latchedKeys_{};
+    mutable std::mutex boardMutex_;
+    TX802Board board_;
+    suite::SpscRing<UiCmd, 256> uiCmdFifo_;
+    suite::SpscRing<uint8_t, 4096> midiOutRing_;
+    suite::MidiOutFramer<4096> midiOutFramer_;
+    mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
+    suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
+
+    std::array<std::atomic<bool>, 32> latchedKeys_{};
     juce::String loadedRomPath_;
     juce::String loadedRomName_;
+    juce::String romSha256Hex_;
+    juce::String romCrc32Hex_;
+    juce::String activePatchName_{"01 TX802 STEREO E.PIANO"};
+    juce::String activePatchUri_;
+    juce::MemoryBlock lastLoadedPatchBlock_;
+    juce::MemoryBlock clipboardPatchBlock_;
+    std::atomic<bool> patchDirty_{false};
+    std::atomic<bool> previewShowcase_{false};
+    std::atomic<bool> isPrepared_{false};
+
     double currentSampleRate_ = 48000.0;
     int midiActivityHoldSamples_ = 0;
-
-    // Test chord scheduler (runs in audio thread)
     int testChordRemainingSamples_ = 0;
     bool testChordActive_ = false;
     static constexpr std::array<uint8_t, 4> kTestChordNotes = {60, 64, 67, 71};
     std::array<bool, 128> activeMidiNotes_{};
+    std::array<std::vector<float>, 8> tgBufs_;
 
-    // Pending MIDI TX bytes from TX802 SCI UART -> host MIDI out
-    std::vector<uint8_t> pendingMidiOut_;
+    // DAW playhead MIDI clock bridge (24 PPQN)
+    bool lastHostPlaying_ = false;
+    double clockPhasePulses_ = 0.0;
+    float cpuLoadPct_ = 0.0f;
 
-    // Snapshot cache
-    juce::SpinLock snapLock_;
-    UiSnapshot cachedSnap_{};
+    // MUST be declared last so ~LastSessionState() flushes before boardMutex_/board_/apvts_ are destroyed.
+    suite::LastSessionState lastSession_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAMTX802Processor)
 };

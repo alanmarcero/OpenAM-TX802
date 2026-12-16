@@ -70,6 +70,7 @@ void YM2604_OPS2::reset() {
     resamplePhase_ = 0.0;
     std::memset(histL_, 0, sizeof(histL_));
     std::memset(histR_, 0, sizeof(histR_));
+    std::memset(tgHist_, 0, sizeof(tgHist_));
     dcPrevInL_ = dcPrevOutL_ = 0.0f;
     dcPrevInR_ = dcPrevOutR_ = 0.0f;
     lpfL_ = lpfR_ = 0.0f;
@@ -77,6 +78,37 @@ void YM2604_OPS2::reset() {
     peakL_ = peakR_ = 0.0f;
     subCpuCommands_ = 0;
     keyOnCount_ = 0;
+}
+
+void YM2604_OPS2::setTgVolumeTrim(int tg0to7, float trim) {
+    if (tg0to7 < 0 || tg0to7 >= NUM_TGS) return;
+    tgVolumeTrim_[static_cast<size_t>(tg0to7)] = std::clamp(trim, 0.0f, 1.5f);
+}
+
+void YM2604_OPS2::setVintageDrift(float amount01) {
+    vintageDrift_ = std::clamp(amount01, 0.0f, 1.0f);
+}
+
+void YM2604_OPS2::panicAllVoices() {
+    for (auto& v : voices_) {
+        v.active = false;
+        v.keyDown = false;
+        v.pegStage = 4;
+        for (auto& op : v.ops) {
+            op.envAtten = 4096.0;
+            op.stage = 4;
+            op.fbPrev1 = 0;
+            op.fbPrev2 = 0;
+        }
+    }
+    for (auto& tg : tgs_) tg.ledOn = false;
+    std::memset(histL_, 0, sizeof(histL_));
+    std::memset(histR_, 0, sizeof(histR_));
+    std::memset(tgHist_, 0, sizeof(tgHist_));
+    dcPrevInL_ = dcPrevOutL_ = dcPrevInR_ = dcPrevOutR_ = 0.0f;
+    lpfL_ = lpfR_ = 0.0f;
+    tgPeak_.fill(0.0f);
+    peakL_ = peakR_ = 0.0f;
 }
 
 void YM2604_OPS2::setHostSampleRate(double sampleRate) {
@@ -439,7 +471,7 @@ static inline double egRateBase(int effRate0to63) {
     return std::pow(2.0, (effRate0to63 - 44.0) * 0.25);
 }
 
-void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
+void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) {
     // 1. Advance shared TG LFOs
     for (int t = 0; t < NUM_TGS; ++t) {
         auto& tg = tgs_[t];
@@ -522,13 +554,23 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
         //   $62 Note Pitch, $3A TG Tune, and $68 Pitch EG ($9912: ADDD $C8,X) are all 4096 counts/octave (1.0x).
         //   $50 Pitch Bend ($88E0) and $52 Ctrl Pitch Bias ($8A5E) are 16384 counts/octave (0.25x).
         //   $7B Micro-Detune ($97BB) provides per-TG stereo chorus detuning.
+        double driftCounts = 0.0;
+        if (vintageDrift_ > 1.0e-4f) {
+            static constexpr double kVoiceDrift[NUM_VOICES] = {
+                -0.82, 0.65, -0.41, 0.93, -0.74, 0.52, -0.33, 0.87,
+                 0.44, -0.91, 0.61, -0.56, 0.78, -0.29, 0.36, -0.68
+            };
+            driftCounts = kVoiceDrift[vIdx] * static_cast<double>(vintageDrift_) * 48.0; // up to ~14 cents
+        }
+
         double basePitch = v.currentPitch
                          + static_cast<double>(mtg.tgTune)
                          + static_cast<double>(mtg.pitchBend) * 0.25
                          + static_cast<double>(mtg.ctrlPitchBias) * 0.25
                          + v.pegCurrent
                          + static_cast<double>(v.microDetune) * 0.5
-                         + lfoPitchMod;
+                         + lfoPitchMod
+                         + driftCounts;
 
         // Key Rate Scaling note factor (0..31 across keyboard)
         int krsNote = std::clamp(static_cast<int>((v.targetPitch - 0x1000) / 1024), 0, 31);
@@ -870,7 +912,8 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
     double mixII = 0.0;
 
     for (int t = 0; t < NUM_TGS; ++t) {
-        double gain = static_cast<double>(tgs_[t].volumeGain) / 255.0;
+        double gain = (static_cast<double>(tgs_[t].volumeGain) / 255.0)
+                    * static_cast<double>(tgVolumeTrim_[static_cast<size_t>(t)]);
         double tgSig = tgSum[t] * gain;
 
         // Authentic Burr-Brown PCM54HP 16-bit integer DAC stage
@@ -879,6 +922,9 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR) {
             int32_t q16 = static_cast<int32_t>(std::lrint(clamped * 32767.0));
             tgSig = static_cast<double>(q16) * (1.0 / 32768.0);
         }
+
+        if (tgOutOpt != nullptr)
+            tgOutOpt[t] = static_cast<float>(std::clamp(tgSig, -1.5, 1.5));
 
         float absTg = static_cast<float>(std::abs(tgSig));
         if (absTg > tgPeak_[t]) tgPeak_[t] = absTg;
@@ -941,18 +987,47 @@ static inline float hermite4(float y0, float y1, float y2, float y3, float t) {
 }
 
 void YM2604_OPS2::renderBlock(float* outL, float* outR, int numSamples) {
+    renderBlockMulti(outL, outR, nullptr, numSamples);
+}
+
+void YM2604_OPS2::renderBlockMulti(float* outL, float* outR, float* const tgOut[NUM_TGS], int numSamples) {
+    bool anyTgOut = false;
+    if (tgOut != nullptr) {
+        for (int t = 0; t < NUM_TGS; ++t) {
+            if (tgOut[t] != nullptr) {
+                anyTgOut = true;
+                break;
+            }
+        }
+    }
+
     double ratio = NATIVE_RATE / hostRate_;
     for (int i = 0; i < numSamples; ++i) {
         while (resamplePhase_ >= 1.0) {
             float nl = 0.0f, nr = 0.0f;
-            renderNativeSample(nl, nr);
+            float nTg[NUM_TGS]{};
+            renderNativeSample(nl, nr, anyTgOut ? nTg : nullptr);
             histL_[0] = histL_[1]; histL_[1] = histL_[2]; histL_[2] = histL_[3]; histL_[3] = nl;
             histR_[0] = histR_[1]; histR_[1] = histR_[2]; histR_[2] = histR_[3]; histR_[3] = nr;
+            if (anyTgOut) {
+                for (int t = 0; t < NUM_TGS; ++t) {
+                    tgHist_[t][0] = tgHist_[t][1];
+                    tgHist_[t][1] = tgHist_[t][2];
+                    tgHist_[t][2] = tgHist_[t][3];
+                    tgHist_[t][3] = nTg[t];
+                }
+            }
             resamplePhase_ -= 1.0;
         }
         float frac = static_cast<float>(resamplePhase_);
         outL[i] = hermite4(histL_[0], histL_[1], histL_[2], histL_[3], frac);
         outR[i] = hermite4(histR_[0], histR_[1], histR_[2], histR_[3], frac);
+        if (anyTgOut) {
+            for (int t = 0; t < NUM_TGS; ++t) {
+                if (tgOut[t] != nullptr)
+                    tgOut[t][i] = hermite4(tgHist_[t][0], tgHist_[t][1], tgHist_[t][2], tgHist_[t][3], frac);
+            }
+        }
         resamplePhase_ += ratio;
     }
 }
