@@ -4,8 +4,12 @@
 #include "LcdComponent.h"
 #include "AlgorithmDisplay.h"
 #include "MiniKeyboard.h"
+#include "../suite/ExtendedSettingsDialog.h"
+#include "../suite/PatchBrowserComponent.h"
+#include "../suite/SuiteToolbar.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <array>
+#include <functional>
 #include <memory>
 
 namespace tx802 {
@@ -71,7 +75,6 @@ private:
     bool hovered_ = false;
     bool activeGlow_ = false;
 
-    // Optional rich TG strip display
     bool isTgStrip_ = false;
     int tgIndex_ = 0;
     OpenAMTX802Processor::TgInfo tgInfo_{};
@@ -79,11 +82,19 @@ private:
     bool toMixII_ = false;
 };
 
-// Machined brushed-aluminum rotary knob with calibrated radial ticks & emerald arc
+// Machined brushed-aluminum rotary knob with calibrated radial ticks, emerald arc,
+// double-click reset, Shift fine drag, scroll toggle, hover readout, and right-click CC/Lock menu.
 class PrecisionKnob : public juce::Slider {
 public:
-    PrecisionKnob(const juce::String& title, const juce::String& suffix);
+    PrecisionKnob(const juce::String& title, const juce::String& suffix, double defaultVal = 1.0);
+
+    std::function<void()> onRightClick;
+    std::function<void(bool)> onHoverChanged;
+
     void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseEnter(const juce::MouseEvent& e) override;
+    void mouseExit(const juce::MouseEvent& e) override;
 
 private:
     juce::String title_;
@@ -108,67 +119,56 @@ public:
     explicit OpenAMTX802Editor(OpenAMTX802Processor& p);
     ~OpenAMTX802Editor() override;
 
+    static constexpr int kFaceplateW = 1140;
+    static constexpr int kFaceplateFullH = 608;
+    static constexpr int kFaceplateNoKbH = 476;
+
     void paint(juce::Graphics& g) override;
     void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
-    void fileDragEnter(const juce::StringArray&, int, int) override { dragHover_ = true; repaint(); }
-    void fileDragExit(const juce::StringArray&) override { dragHover_ = false; repaint(); }
+    void fileDragEnter(const juce::StringArray&, int, int) override;
+    void fileDragExit(const juce::StringArray&) override;
     void filesDropped(const juce::StringArray& files, int, int) override;
 
     void refreshFromProcessor();
+    void setOverlayMode(int mode); // 0=None, 1=PatchBrowser, 2=Settings, 3=FmEditor
+    void setKeyboardVisible(bool visible);
+    bool isKeyboardVisible() const { return keyboardVisible_; }
+    void applyScale(float scale);
 
 private:
+    class FaceplateComponent;
+    class FmEditorOverlay;
+
     void timerCallback() override;
     void openFileChooser();
     void populatePerformanceMenu();
-
-    void drawRackEar(juce::Graphics& g, juce::Rectangle<float> ear, bool isLeft) const;
-    void drawRackScrew(juce::Graphics& g, float cx, float cy, float radius) const;
-    void drawLedVuRow(juce::Graphics& g, juce::Rectangle<float> area, float level) const;
+    void updateThemeAndSettings();
+    void updateHoverParam(const juce::String& paramId, const juce::String& desc);
+    int logicalContentHeight() const;
+    void updateAspectConstraints();
 
     OpenAMTX802Processor& processor_;
     TX802LookAndFeel laf_;
-    juce::TooltipWindow tooltipWindow_{this, 450};
+    std::unique_ptr<juce::TooltipWindow> tooltipWindow_;
+    std::unique_ptr<suite::SuiteToolbar> toolbar_;
+    suite::HoverInfoBar hoverBar_;
+    std::unique_ptr<FaceplateComponent> faceplate_;
 
-    LcdComponent lcd_;
-    AlgorithmDisplay algDisplay_;
-    MiniKeyboard miniKeyboard_;
-
-    std::array<std::unique_ptr<HardwareKeyButton>, 32> hwButtons_;
-
-    // Performance quick-browser
-    juce::TextButton prevPerfBtn_{"<"};
-    juce::ComboBox perfSelector_;
-    juce::TextButton nextPerfBtn_{">"};
-
-    // Utility toolbar controls
-    juce::TextButton loadRomBtn_{"LOAD ROM / SYX"};
-    juce::TextButton testChordBtn_{"CHORD"};
-    juce::TextButton panicBtn_{"PANIC"};
-    juce::TextButton diagBtn_{"DIAG 8+9"};
-    juce::TextButton rebootBtn_{"REBOOT"};
-    juce::TextButton clearLatchBtn_{"UNLATCH"};
-    juce::ToggleButton dacToggle_{"PCM54HP 16-BIT"};
-
-    PrecisionKnob masterGainKnob_{"VOLUME", "%"};
-    PrecisionKnob stereoWidthKnob_{"WIDTH", "%"};
-    HardwareWheel pitchWheel_{juce::Colour(0xFF3FE0B0), true};
-    HardwareWheel modWheel_{juce::Colour(0xFFF0A642), false};
-
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttach_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> widthAttach_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dacAttach_;
+    std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;
+    std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;
+    std::unique_ptr<FmEditorOverlay> fmOverlay_;
 
     std::unique_ptr<juce::FileChooser> fileChooser_;
-
     OpenAMTX802Processor::UiSnapshot snap_{};
     juce::String statusBanner_;
     int blinkTicks_ = 0;
-    bool dragHover_ = false;
-    bool suppressPerfCombo_ = false;
+    bool keyboardVisible_ = true;
+    bool hoverBarVisible_ = true;
+    int activeOverlay_ = 0;
     std::array<bool, 128> qwertyNotesDown_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenAMTX802Editor)

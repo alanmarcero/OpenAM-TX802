@@ -1,6 +1,7 @@
 #include "TX802Board.h"
 #include "../dsp/FMVoiceBank.h"
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace tx802 {
@@ -67,6 +68,110 @@ bool TX802Board::loadProgramRom(const std::vector<uint8_t>& romData) {
 
 bool TX802Board::loadCompanionDataRom(const std::vector<uint8_t>& data) {
     return dataRom_.loadCustomRom(data);
+}
+
+void TX802Board::setClockScale(double pct) {
+    clockScale_ = std::clamp(pct, 50.0, 200.0) * 0.01;
+}
+
+bool TX802Board::loadVirtualCartridge(const std::vector<uint8_t>& data) {
+    virtualCart_.fill(0);
+    // 4104-byte Yamaha DX7/TX802 32-voice VMEM SysEx (F0 43 00 09 20 00 <4096 bytes> <csum> F7)
+    if (data.size() >= 4104 && data[0] == 0xF0 && data[1] == 0x43 && data[3] == 0x09) {
+        std::memcpy(virtualCart_.data(), data.data() + 6, 4096);
+        virtualCartCount_ = 32;
+        virtualCartLoaded_ = true;
+        return true;
+    }
+    // Raw 32-voice (4096 bytes) or 64-voice (8192 bytes) RAM4 cartridge dump
+    if (data.size() == 4096 || data.size() == 8192) {
+        std::memcpy(virtualCart_.data(), data.data(), data.size());
+        virtualCartCount_ = static_cast<int>(data.size() / 128);
+        virtualCartLoaded_ = true;
+        return true;
+    }
+    return false;
+}
+
+static std::string readPackedVoiceName(const uint8_t* packed128) {
+    std::string s;
+    s.reserve(10);
+    for (int i = 0; i < 10; ++i) {
+        uint8_t c = packed128[118 + i] & 0x7F;
+        s.push_back((c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ');
+    }
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s.empty() ? "INIT VOICE" : s;
+}
+
+std::string TX802Board::getInternalVoiceName(int idx0to63) const {
+    int idx = std::clamp(idx0to63, 0, 63);
+    return readPackedVoiceName(&sram_[0x4000 + static_cast<size_t>(idx) * 128]);
+}
+
+std::string TX802Board::getPresetVoiceName(int bank0or1, int idx0to63) const {
+    int idx = std::clamp(idx0to63, 0, 63);
+    uint8_t bank = (bank0or1 == 0) ? 2 : 3;
+    uint8_t packed[128];
+    for (int j = 0; j < 128; ++j)
+        packed[j] = dataRom_.readBank(bank, static_cast<uint16_t>(idx * 128 + j));
+    return readPackedVoiceName(packed);
+}
+
+std::string TX802Board::getCartridgeVoiceName(int idx0to63) const {
+    if (!virtualCartLoaded_ || virtualCartCount_ <= 0) return {};
+    int idx = std::clamp(idx0to63, 0, virtualCartCount_ - 1);
+    return readPackedVoiceName(&virtualCart_[static_cast<size_t>(idx) * 128]);
+}
+
+bool TX802Board::loadVoiceIntoTg(int tg0to7, int sourceKind, int voiceIdx0to63) {
+    int tg = std::clamp(tg0to7, 0, 7);
+    int master = tgGroupMaster(tg);
+    int idx = std::clamp(voiceIdx0to63, 0, 63);
+    uint8_t packed[128]{};
+    if (sourceKind == 0) {
+        std::memcpy(packed, &sram_[0x4000 + static_cast<size_t>(idx) * 128], 128);
+        sram_[0x1810 + master] = static_cast<uint8_t>(idx);
+    } else if (sourceKind == 1) {
+        for (int j = 0; j < 128; ++j) packed[j] = dataRom_.readBank(2, static_cast<uint16_t>(idx * 128 + j));
+        sram_[0x1810 + master] = static_cast<uint8_t>(128 + idx);
+    } else if (sourceKind == 2) {
+        for (int j = 0; j < 128; ++j) packed[j] = dataRom_.readBank(3, static_cast<uint16_t>(idx * 128 + j));
+        sram_[0x1810 + master] = static_cast<uint8_t>(192 + idx);
+    } else if (sourceKind == 3 && virtualCartLoaded_ && idx < virtualCartCount_) {
+        std::memcpy(packed, &virtualCart_[static_cast<size_t>(idx) * 128], 128);
+        sram_[0x1810 + master] = static_cast<uint8_t>(64 + idx);
+    } else {
+        return false;
+    }
+
+    uint8_t* dst = &sram_[static_cast<size_t>(master) * 0x200];
+    for (int op = 0; op < 6; ++op) {
+        const uint8_t* src = packed + op * 17;
+        uint8_t* o = dst + op * 21;
+        for (int k = 0; k < 11; ++k) o[k] = src[k] & 0x7F;
+        o[11] = src[11] & 0x03;
+        o[12] = (src[11] >> 2) & 0x03;
+        o[13] = src[12] & 0x07;
+        o[20] = (src[12] >> 3) & 0x0F;
+        o[14] = src[13] & 0x03;
+        o[15] = (src[13] >> 2) & 0x07;
+        o[16] = src[14] & 0x7F;
+        o[17] = src[15] & 0x01;
+        o[18] = (src[15] >> 1) & 0x1F;
+        o[19] = src[16] & 0x7F;
+    }
+    for (int k = 0; k < 9; ++k) dst[126 + k] = packed[102 + k] & 0x7F;
+    dst[135] = packed[111] & 0x07;
+    dst[136] = (packed[111] >> 3) & 0x01;
+    for (int k = 0; k < 4; ++k) dst[137 + k] = packed[112 + k] & 0x7F;
+    dst[141] = packed[116] & 0x01;
+    dst[142] = (packed[116] >> 1) & 0x07;
+    dst[143] = (packed[116] >> 4) & 0x07;
+    for (int k = 0; k < 11; ++k) dst[144 + k] = packed[117 + k] & 0x7F;
+    dst[0x9B] = 0x3F;
+    syncTgVoiceToSynth(master);
+    return true;
 }
 
 void TX802Board::initializeFactorySram() {
@@ -461,11 +566,12 @@ void TX802Board::sendMidiProgramChange(uint8_t ch0to15, uint8_t program) {
 void TX802Board::tickMidiAndKeys(uint64_t /*cpuCyclesDelta*/) {
     uint64_t now = cpu_.totalCycles();
 
-    // Deliver queued MIDI bytes into HD63B03Y SCI UART at 31,250 bps (640 E-cycles per byte)
+    // Deliver queued MIDI bytes into HD63B03Y SCI UART at 31,250 bps (640 E-cycles) or Turbo (48 E-cycles)
+    const uint64_t byteInterval = turboMidi_ ? 48u : 640u;
     if (!midiRxFifo_.empty() && now >= nextMidiRxCycle_ && cpu_.isSciRxReady()) {
         if (cpu_.receiveSciByte(midiRxFifo_.front())) {
             midiRxFifo_.pop_front();
-            nextMidiRxCycle_ = now + 640;
+            nextMidiRxCycle_ = now + byteInterval;
         }
     }
 
@@ -493,11 +599,21 @@ void TX802Board::runMilliseconds(double ms) {
 }
 
 void TX802Board::processAudio(float* outL, float* outR, int numSamples, double sampleRate) {
+    processAudioMulti(outL, outR, nullptr, numSamples, sampleRate);
+}
+
+void TX802Board::processAudioMulti(float* outL, float* outR, float* const tgOut[8], int numSamples, double sampleRate) {
     synth_.setHostSampleRate(sampleRate);
 
     if (!romLoaded_) {
         std::memset(outL, 0, sizeof(float) * static_cast<size_t>(numSamples));
         std::memset(outR, 0, sizeof(float) * static_cast<size_t>(numSamples));
+        if (tgOut != nullptr) {
+            for (int t = 0; t < 8; ++t) {
+                if (tgOut[t] != nullptr)
+                    std::memset(tgOut[t], 0, sizeof(float) * static_cast<size_t>(numSamples));
+            }
+        }
         return;
     }
 
@@ -505,7 +621,7 @@ void TX802Board::processAudio(float* outL, float* outR, int numSamples, double s
     // front-panel scans, and Sub-CPU key-ons stay tightly time-aligned with audio synthesis!
     constexpr int SUB_BLOCK = 32;
     int offset = 0;
-    double cycPerSample = CPU_CLOCK_HZ / sampleRate;
+    double cycPerSample = (CPU_CLOCK_HZ * clockScale_) / sampleRate;
 
     while (offset < numSamples) {
         int n = std::min(SUB_BLOCK, numSamples - offset);
@@ -522,7 +638,12 @@ void TX802Board::processAudio(float* outL, float* outR, int numSamples, double s
             rem -= stepCyc;
         }
 
-        synth_.renderBlock(outL + offset, outR + offset, n);
+        float* subTg[8]{};
+        if (tgOut != nullptr) {
+            for (int t = 0; t < 8; ++t)
+                subTg[t] = (tgOut[t] != nullptr) ? (tgOut[t] + offset) : nullptr;
+        }
+        synth_.renderBlockMulti(outL + offset, outR + offset, tgOut != nullptr ? subTg : nullptr, n);
         offset += n;
     }
 }
@@ -536,6 +657,182 @@ bool TX802Board::loadSramState(const std::vector<uint8_t>& state) {
         return false;
     std::memcpy(sram_.data(), state.data(), SRAM_SIZE);
     return true;
+}
+
+std::vector<uint8_t> TX802Board::saveLiveEditBuffer() const {
+    std::vector<uint8_t> buf(LIVE_EDIT_SIZE, 0);
+    std::memcpy(buf.data(), &sram_[0x0000], 4096);           // TG1..8 live voice edit buffers ($2000..$2FFF)
+    std::memcpy(buf.data() + 4096, &sram_[0x1800], 116);     // Active Performance edit buffer ($3800..$3873)
+    std::memcpy(buf.data() + 4096 + 116, &sram_[0x3964], 48); // Active UI/Perf/TG state ($5964..$5993)
+    return buf;
+}
+
+bool TX802Board::loadLiveEditBuffer(const std::vector<uint8_t>& buf) {
+    if (buf.size() != LIVE_EDIT_SIZE)
+        return false;
+    std::memcpy(&sram_[0x0000], buf.data(), 4096);
+    std::memcpy(&sram_[0x1800], buf.data() + 4096, 116);
+    std::memcpy(&sram_[0x3964], buf.data() + 4096 + 116, 48);
+    for (int tg = 0; tg < 8; ++tg)
+        syncTgVoiceToSynth(tg);
+    return true;
+}
+
+bool TX802Board::exportSingleVoiceSysex(int tg0to7, std::vector<uint8_t>& out) const {
+    int tg = std::clamp(tg0to7, 0, 7);
+    int master = tgGroupMaster(tg);
+    const uint8_t* src = &sram_[static_cast<size_t>(master) * 0x200];
+
+    out.clear();
+    out.reserve(163);
+    // Yamaha DX7/TX802 VCED 1-voice dump header: F0 43 00 00 01 1B (155 bytes) <checksum> F7
+    out.push_back(0xF0);
+    out.push_back(0x43);
+    out.push_back(0x00);
+    out.push_back(0x00);
+    out.push_back(0x01);
+    out.push_back(0x1B);
+
+    uint32_t sum = 0;
+    for (int i = 0; i < 155; ++i) {
+        uint8_t b = src[i] & 0x7F;
+        out.push_back(b);
+        sum += b;
+    }
+    uint8_t csum = static_cast<uint8_t>((-static_cast<int>(sum)) & 0x7F);
+    out.push_back(csum);
+    out.push_back(0xF7);
+    return true;
+}
+
+void TX802Board::syncTgVoiceToSynth(int tg0to7) {
+    int tg = std::clamp(tg0to7, 0, 7);
+    int master = tgGroupMaster(tg);
+    const uint8_t* buf = &sram_[static_cast<size_t>(master) * 0x200];
+    uint8_t alg = buf[0x86] & 0x1F;
+    uint8_t fb = buf[0x87] & 0x07;
+    uint8_t oks = buf[0x88] & 0x01;
+    uint8_t enMask = buf[0x9B] & 0x3F;
+
+    static constexpr uint8_t kCarrierMask[32] = {
+        0x05,0x05,0x09,0x09,0x15,0x15,0x05,0x05,
+        0x05,0x09,0x09,0x05,0x05,0x05,0x05,0x01,
+        0x01,0x01,0x19,0x0B,0x1B,0x1D,0x1B,0x1F,
+        0x1F,0x0B,0x0B,0x25,0x17,0x27,0x1F,0x3F
+    };
+    uint8_t cMask = kCarrierMask[alg];
+
+    auto sendCmd = [this](uint8_t cmd) { synth_.receiveSubCpuByte(false, cmd); };
+    auto sendDat = [this](uint8_t d)   { synth_.receiveSubCpuByte(true, d); };
+
+    // Apply to all TGs linked to this master (including master itself)
+    for (int t = 0; t < 8; ++t) {
+        if (tgGroupMaster(t) != master && t != master) continue;
+        // Update algorithm & feedback on both voices of this TG
+        for (int v = 0; v < 2; ++v) {
+            sendCmd(0x1E); sendDat(static_cast<uint8_t>(t * 2 + v));
+            sendCmd(0x1F); sendDat(static_cast<uint8_t>((alg << 3) | fb));
+        }
+        sendCmd(0x0F); sendDat(static_cast<uint8_t>(t | (oks ? 0x40 : 0x80)));
+        for (int op = 0; op < 6; ++op) {
+            const uint8_t* o = buf + op * 21;
+            sendCmd(0x0E); sendDat(static_cast<uint8_t>(op));
+            // EG rates 0..99 -> 0..63
+            sendCmd(0x00);
+            for (int r = 0; r < 4; ++r)
+                sendDat(static_cast<uint8_t>(std::min<int>(63, (o[r] * 63) / 99)));
+            // EG levels (0=loudest, 63=silent)
+            bool enabled = ((enMask >> op) & 1) != 0;
+            uint8_t ol = enabled ? std::min<uint8_t>(99, o[16]) : 0;
+            sendCmd(0x04);
+            for (int l = 0; l < 4; ++l) {
+                int lv = (std::min<int>(99, o[4 + l]) * ol) / 99;
+                sendDat(static_cast<uint8_t>(std::clamp(63 - (lv * 63) / 99, 0, 63)));
+            }
+            // Frequency word (ratio mode approximation matching YM2604 log pitch)
+            uint8_t mode = o[17] & 1;
+            uint8_t fc = o[18] & 0x1F;
+            uint8_t ff = std::min<uint8_t>(99, o[19]);
+            double ratio = (fc == 0 ? 0.5 : static_cast<double>(fc)) * (1.0 + ff / 100.0);
+            uint16_t fword = static_cast<uint16_t>(std::clamp(static_cast<int>(std::round(std::log2(std::max(0.25, ratio)) * 4096.0 + 0x232C)), 0, 0xFFFE));
+            if (mode) fword |= 1;
+            else fword &= 0xFFFE;
+            sendCmd(0x08); sendDat(static_cast<uint8_t>(fword >> 8)); sendDat(static_cast<uint8_t>(fword & 0xFF));
+            // Carrier / AMS / KRS
+            int opNum = 6 - op; // 1..6
+            bool isCar = ((cMask >> (opNum - 1)) & 1) != 0;
+            uint8_t ams = o[14] & 0x03;
+            uint8_t krs = o[13] & 0x07;
+            sendCmd(0x0B); sendDat(static_cast<uint8_t>((isCar ? 0x40 : 0x00) | (ams << 3) | krs));
+        }
+    }
+}
+
+void TX802Board::setTgVoiceParam(int tg0to7, int opIdx0to5, VoiceField field, uint8_t value) {
+    int tg = std::clamp(tg0to7, 0, 7);
+    int master = tgGroupMaster(tg);
+    int op = std::clamp(opIdx0to5, 0, 5);
+    uint8_t* buf = &sram_[static_cast<size_t>(master) * 0x200];
+    uint8_t* o = buf + op * 21;
+
+    switch (field) {
+        case VoiceField::Algorithm:    buf[0x86] = std::min<uint8_t>(31, value); break;
+        case VoiceField::Feedback:     buf[0x87] = std::min<uint8_t>(7, value);  break;
+        case VoiceField::OpEnableMask: buf[0x9B] = value & 0x3F;                 break;
+        case VoiceField::OpOl:         o[16] = std::min<uint8_t>(99, value);     break;
+        case VoiceField::OpFc:         o[18] = std::min<uint8_t>(31, value);     break;
+        case VoiceField::OpFf:         o[19] = std::min<uint8_t>(99, value);     break;
+        case VoiceField::OpR1:         o[0]  = std::min<uint8_t>(99, value);     break;
+        case VoiceField::OpR4:         o[3]  = std::min<uint8_t>(99, value);     break;
+    }
+    syncTgVoiceToSynth(master);
+}
+
+void TX802Board::copyOperator(int tg0to7, int srcOp0to5, int dstOp0to5) {
+    int tg = std::clamp(tg0to7, 0, 7);
+    int master = tgGroupMaster(tg);
+    int s = std::clamp(srcOp0to5, 0, 5);
+    int d = std::clamp(dstOp0to5, 0, 5);
+    if (s == d) return;
+    uint8_t* buf = &sram_[static_cast<size_t>(master) * 0x200];
+    std::memcpy(buf + d * 21, buf + s * 21, 21);
+    syncTgVoiceToSynth(master);
+}
+
+void TX802Board::swapOperators(int tg0to7, int opA0to5, int opB0to5) {
+    int tg = std::clamp(tg0to7, 0, 7);
+    int master = tgGroupMaster(tg);
+    int a = std::clamp(opA0to5, 0, 5);
+    int b = std::clamp(opB0to5, 0, 5);
+    if (a == b) return;
+    uint8_t* buf = &sram_[static_cast<size_t>(master) * 0x200];
+    uint8_t tmp[21];
+    std::memcpy(tmp, buf + a * 21, 21);
+    std::memcpy(buf + a * 21, buf + b * 21, 21);
+    std::memcpy(buf + b * 21, tmp, 21);
+    syncTgVoiceToSynth(master);
+}
+
+void TX802Board::copyTgVoice(int srcTg0to7, int dstTg0to7) {
+    int s = std::clamp(srcTg0to7, 0, 7);
+    int d = std::clamp(dstTg0to7, 0, 7);
+    if (s == d) return;
+    std::memcpy(&sram_[static_cast<size_t>(d) * 0x200], &sram_[static_cast<size_t>(s) * 0x200], 0x200);
+    sram_[0x1810 + d] = sram_[0x1810 + s];
+    syncTgVoiceToSynth(d);
+}
+
+void TX802Board::swapTgVoices(int tgA0to7, int tgB0to7) {
+    int a = std::clamp(tgA0to7, 0, 7);
+    int b = std::clamp(tgB0to7, 0, 7);
+    if (a == b) return;
+    std::array<uint8_t, 0x200> tmp{};
+    std::memcpy(tmp.data(), &sram_[static_cast<size_t>(a) * 0x200], 0x200);
+    std::memcpy(&sram_[static_cast<size_t>(a) * 0x200], &sram_[static_cast<size_t>(b) * 0x200], 0x200);
+    std::memcpy(&sram_[static_cast<size_t>(b) * 0x200], tmp.data(), 0x200);
+    std::swap(sram_[0x1810 + a], sram_[0x1810 + b]);
+    syncTgVoiceToSynth(a);
+    syncTgVoiceToSynth(b);
 }
 
 std::string TX802Board::currentPerformanceName() const {

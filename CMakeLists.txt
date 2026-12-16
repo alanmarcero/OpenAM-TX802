@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(OpenAM_TX802 VERSION 1.0.0 LANGUAGES C CXX)
+
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" TX802_VERSION LIMIT_COUNT 1)
+string(STRIP "${TX802_VERSION}" TX802_VERSION)
+if(NOT TX802_VERSION)
+    set(TX802_VERSION "1.0.0")
+endif()
+
+project(OpenAM_TX802 VERSION ${TX802_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +15,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(MSVC)
     add_compile_options(/utf-8)
 endif()
+
+include(CTest)
+enable_testing()
+include(cmake/OpenAMSuite.cmake)
 
 # Hardware emulation core library (zero UI/JUCE dependencies)
 add_library(tx802_core STATIC
@@ -29,8 +40,9 @@ target_include_directories(tx802_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Headless hardware verification test
 add_executable(test_tx802_hw tests/test_tx802_hw.cpp)
 target_link_libraries(test_tx802_hw PRIVATE tx802_core)
+add_test(NAME tx802_cpu_isa COMMAND test_tx802_hw --cpu-only)
 
-option(TX802_BUILD_PLUGIN "Build VST3 & Standalone JUCE 8 plugin" ON)
+option(TX802_BUILD_PLUGIN "Build VST3, AU, LV2, CLAP & Standalone JUCE 8 plugin" ON)
 
 if(TX802_BUILD_PLUGIN)
     set(JUCE_SOURCE_DIR "" CACHE PATH "Optional path to local JUCE 8 source tree")
@@ -51,19 +63,24 @@ if(TX802_BUILD_PLUGIN)
     set(TX802_FORMATS VST3 Standalone)
     if(APPLE)
         list(APPEND TX802_FORMATS AU)
+    elseif(UNIX)
+        list(APPEND TX802_FORMATS LV2)
     endif()
 
     juce_add_plugin(OpenAM_TX802
         COMPANY_NAME "Alan Marcero"
         COMPANY_WEBSITE "https://github.com/alanmarcero/OpenAM-TX802"
+        BUNDLE_ID "com.alanmarcero.openamtx802"
         IS_SYNTH TRUE
         NEEDS_MIDI_INPUT TRUE
         NEEDS_MIDI_OUTPUT TRUE
         IS_MIDI_EFFECT FALSE
-        EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
         COPY_PLUGIN_AFTER_BUILD FALSE
         PLUGIN_MANUFACTURER_CODE OpAm
         PLUGIN_CODE T802
+        AU_MAIN_TYPE kAudioUnitType_MusicDevice
+        LV2URI "https://github.com/alanmarcero/OpenAM-TX802"
         FORMATS ${TX802_FORMATS}
         PRODUCT_NAME "OpenAM-TX802"
         VST3_CATEGORIES Instrument Synth
@@ -100,6 +117,11 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_recommended_warning_flags
     )
 
+    openam_configure_audio_drivers(OpenAM_TX802)
+    openam_attach_low_latency_standalone(OpenAM_TX802 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+    openam_add_clap_target(OpenAM_TX802 "com.alanmarcero.openamtx802" instrument synthesizer stereo)
+    openam_sign_macos_bundles(OpenAM_TX802)
+
     # Offscreen screenshot & UI verification tool
     juce_add_console_app(render_screenshot PRODUCT_NAME "OpenAM_TX802_Shot")
     target_sources(render_screenshot PRIVATE
@@ -126,7 +148,7 @@ if(TX802_BUILD_PLUGIN)
         JucePlugin_WantsMidiInput=1
         JucePlugin_ProducesMidiOutput=1
         JucePlugin_IsMidiEffect=0
-        JucePlugin_EditorRequiresKeyboardFocus=1
+        JucePlugin_EditorRequiresKeyboardFocus=0
     )
     target_link_libraries(render_screenshot PRIVATE
         tx802_core
@@ -135,4 +157,6 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_gui_extra
         juce::juce_dsp
     )
+
+    add_test(NAME tx802_ui_suite_checks COMMAND render_screenshot --verify-ui)
 endif()

@@ -25,6 +25,9 @@ public:
     void setAuthenticDac16(bool enabled) { authenticDac16_ = enabled; }
     void setStereoWidth(float width) { stereoWidth_ = width; }
     void setMasterGain(float gain) { masterGain_ = gain; }
+    void setTgVolumeTrim(int tg0to7, float trim);
+    void setVintageDrift(float amount01);
+    void panicAllVoices();
 
     // Called directly by TX802Board when HD63B03Y writes Port 6 ($17)
     // isData = (Port5 & 0x80) != 0 (0 = command $D753, 1 = data $D75E)
@@ -38,6 +41,8 @@ public:
 
     // Render `numSamples` stereo frames at host sample rate
     void renderBlock(float* outL, float* outR, int numSamples);
+    // Render main stereo mix plus optional per-TG audio outputs (tgOut[0..7] may contain nullptr entries)
+    void renderBlockMulti(float* outL, float* outR, float* const tgOut[NUM_TGS], int numSamples);
 
     // Live telemetry for UI meters & verification tests
     struct Telemetry {
@@ -132,7 +137,7 @@ private:
     void executeSubCpuCommand(uint8_t cmd, const uint8_t* data, int len);
     void triggerVoiceKeyOn(int voiceIdx);
     void triggerVoiceKeyOff(int voiceIdx, bool fastDamp);
-    void renderNativeSample(float& outL, float& outR);
+    void renderNativeSample(float& outL, float& outR, float* tgOutOpt);
     void updateLfo(double& phase, double& delayEnv, double& sh, uint16_t speed, uint16_t delay, uint8_t wave, double& outVal);
 
     static int32_t lookupSinExp(uint32_t phase10, int32_t atten12);
@@ -165,6 +170,7 @@ private:
     double resamplePhase_ = 0.0;
     float histL_[4]{};
     float histR_[4]{};
+    float tgHist_[NUM_TGS][4]{};
     // Subtle post-DAC analog reconstruction filter + DC blocker
     float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;
     float dcPrevInR_ = 0.0f, dcPrevOutR_ = 0.0f;
@@ -173,6 +179,8 @@ private:
     bool authenticDac16_ = true;
     float stereoWidth_ = 1.0f;
     float masterGain_ = 1.0f;
+    float vintageDrift_ = 0.0f;
+    std::array<float, NUM_TGS> tgVolumeTrim_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 
     // Telemetry
     mutable std::array<float, NUM_TGS> tgPeak_{};

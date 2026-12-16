@@ -109,6 +109,7 @@ static bool testCpuIsa() {
 
 int main(int argc, char** argv) {
     if (!testCpuIsa()) return 1;
+    if (argc > 1 && std::string(argv[1]) == "--cpu-only") return 0;
 
     std::string romPath = (argc > 1)
         ? argv[1]
