@@ -109,10 +109,12 @@ OpenAMTX802Processor::OpenAMTX802Processor()
     lastLoadedPatchBlock_ = capturePatchStateBlock();
     abSlots_.captureCurrentIntoActive(lastLoadedPatchBlock_);
     undoMgr_.reset(lastLoadedPatchBlock_);
-    lastSession_.restoreIfAvailable();
+    lastSession_.initialize();
 }
 
-OpenAMTX802Processor::~OpenAMTX802Processor() = default;
+OpenAMTX802Processor::~OpenAMTX802Processor() {
+    lastSession_.shutdown();
+}
 
 juce::File OpenAMTX802Processor::userBanksDir() const {
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
@@ -155,6 +157,7 @@ bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, co
     std::lock_guard<std::mutex> lk(boardMutex_);
     if (board_.loadProgramRom(bytes)) {
         loadedRomName_ = sourceName;
+        copyStrToFixed(loadedRomNameBuf_.data(), loadedRomNameBuf_.size(), loadedRomName_.toRawUTF8());
         romSha256Hex_ = juce::String(suite::sha256Hex(bytes.data(), bytes.size()));
         romCrc32Hex_ = juce::String::formatted("%08X", suite::crc32(bytes.data(), bytes.size()));
         board_.powerOn(false);
@@ -206,8 +209,12 @@ bool OpenAMTX802Processor::tryLoadZipArchive(const juce::File& zipFile, juce::St
             if (mb.getSize() >= 4096) {
                 std::vector<uint8_t> v(mb.getSize());
                 std::memcpy(v.data(), mb.getData(), mb.getSize());
-                std::lock_guard<std::mutex> lk(boardMutex_);
-                if (board_.loadVirtualCartridge(v)) {
+                bool loadedCart = false;
+                {
+                    std::lock_guard<std::mutex> lk(boardMutex_);
+                    loadedCart = board_.loadVirtualCartridge(v);
+                }
+                if (loadedCart) {
                     msg = "Loaded Virtual RAM4 Cartridge from ZIP: " + juce::File(entry->filename).getFileName();
                     rebuildPatchBanks();
                     return true;
@@ -262,21 +269,26 @@ bool OpenAMTX802Processor::loadFileFromDisk(const juce::File& file, juce::String
         }
         std::vector<uint8_t> bytes(mb.getSize());
         std::memcpy(bytes.data(), mb.getData(), mb.getSize());
+        bool hasCart = false;
+        bool romLoaded = false;
         {
             std::lock_guard<std::mutex> lk(boardMutex_);
             if (bytes.size() >= 4104 && bytes[0] == 0xF0 && bytes[1] == 0x43 && bytes[3] == 0x09)
                 board_.loadVirtualCartridge(bytes);
-            if (!board_.isRomLoaded()) {
-                resultMessage = board_.hasVirtualCartridge()
-                    ? "Loaded 32-voice Virtual RAM4 Cartridge (load XB224 ROM to stream live SysEx)."
-                    : "Load the TX802 XB224 ROM first before importing SysEx.";
-                rebuildPatchBanks();
-                return board_.hasVirtualCartridge();
+            hasCart = board_.hasVirtualCartridge();
+            romLoaded = board_.isRomLoaded();
+            if (romLoaded) {
+                board_.sendMidiBytes(bytes.data(), bytes.size());
+                midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.25);
             }
-            board_.sendMidiBytes(bytes.data(), bytes.size());
-            midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.25);
         }
         rebuildPatchBanks();
+        if (!romLoaded) {
+            resultMessage = hasCart
+                ? "Loaded 32-voice Virtual RAM4 Cartridge (load XB224 ROM to stream live SysEx)."
+                : "Load the TX802 XB224 ROM first before importing SysEx.";
+            return hasCart;
+        }
         resultMessage = "Streaming " + juce::String(mb.getSize()) + " SysEx bytes to TX802 MIDI UART.";
         return true;
     }
@@ -284,7 +296,7 @@ bool OpenAMTX802Processor::loadFileFromDisk(const juce::File& file, juce::String
     if (ext == ".oamtx") {
         juce::MemoryBlock mb;
         if (file.loadFileAsData(mb) && mb.getSize() > 0) {
-            applyPatchStateBlock(mb);
+            applyPatchStateBlock(mb, true);
             resultMessage = "Loaded patch: " + file.getFileNameWithoutExtension();
             return true;
         }
@@ -330,8 +342,8 @@ bool OpenAMTX802Processor::autoDiscoverAndLoadRom() {
 
 void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     currentSampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
-    const int allocSize = std::max(512, samplesPerBlock);
-    for (auto& buf : tgBufs_) buf.assign(static_cast<size_t>(allocSize), 0.0f);
+    const int allocSize = std::max(4096, samplesPerBlock);
+    monoScratchR_.assign(static_cast<size_t>(allocSize), 0.0f);
 
     postFx_.prepare(currentSampleRate_);
     postFx_.reset();
@@ -501,10 +513,11 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     const int mainCh = std::min(totalBufCh, std::max(1, getChannelCountOfBus(false, 0)));
     float* outL = buffer.getWritePointer(0);
     float* outR = (mainCh > 1) ? buffer.getWritePointer(1) : outL;
-    std::array<float, 1024> stackMonoR{};
     float* renderR = outR;
-    if (mainCh == 1 && numSamples <= static_cast<int>(stackMonoR.size()))
-        renderR = stackMonoR.data();
+    if (mainCh == 1 && static_cast<int>(monoScratchR_.size()) >= numSamples) {
+        std::fill_n(monoScratchR_.data(), static_cast<size_t>(numSamples), 0.0f);
+        renderR = monoScratchR_.data();
+    }
 
     const suite::RtSettings rt = rtSettingsBuf_.read();
 
@@ -803,7 +816,7 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
     const auto tel = board_.synth().getTelemetry();
     for (int i = 0; i < 8; ++i) {
         auto& dst = pod.tgs[static_cast<size_t>(i)];
-        copyStrToFixed(dst.voiceName, sizeof(dst.voiceName), board_.tgVoiceName(i));
+        board_.copyTgVoiceName(i, dst.voiceName, sizeof(dst.voiceName));
         dst.voiceNum = board_.tgVoiceNumber(i);
         dst.rxCh = board_.tgMidiChannel(i);
         dst.outAssign = board_.tgOutputAssign(i);
@@ -824,21 +837,16 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
     pod.currentMode = board_.currentMode();
     pod.selectedTg = board_.currentSelectedTg();
 
-    const auto vi = board_.inspectTgVoice(pod.selectedTg);
-    copyStrToFixed(pod.inspectorVoiceName, sizeof(pod.inspectorVoiceName), vi.voiceName);
-    pod.inspectorAlgorithm = vi.algorithm;
-    pod.inspectorFeedback = vi.feedback;
-    pod.inspectorOpMask = vi.opEnableMask;
-    pod.inspectorLfoWave = vi.lfoWave;
-    pod.inspectorLfoSpeed = vi.lfoSpeed;
-    pod.inspectorMonoMode = vi.monoMode;
-    pod.inspectorOps = vi.ops;
+    board_.inspectTgVoiceFixed(pod.selectedTg, pod.inspectorVoiceName, sizeof(pod.inspectorVoiceName),
+                               pod.inspectorAlgorithm, pod.inspectorFeedback, pod.inspectorOpMask,
+                               pod.inspectorLfoWave, pod.inspectorLfoSpeed, pod.inspectorMonoMode,
+                               pod.inspectorOps);
 
     pod.mixLatch1 = board_.synth().mixLatch1();
     pod.mixLatch2 = board_.synth().mixLatch2();
-    copyStrToFixed(pod.perfName, sizeof(pod.perfName), board_.currentPerformanceName());
-    copyStrToFixed(pod.romVersion, sizeof(pod.romVersion), board_.romVersionString());
-    copyStrToFixed(pod.romFileName, sizeof(pod.romFileName), loadedRomName_.toStdString());
+    board_.copyCurrentPerformanceName(pod.perfName, sizeof(pod.perfName));
+    board_.copyRomVersion(pod.romVersion, sizeof(pod.romVersion));
+    copyStrToFixed(pod.romFileName, sizeof(pod.romFileName), loadedRomNameBuf_.data());
     pod.romLoaded = board_.isRomLoaded();
     pod.previewShowcase = false;
     pod.customDataRomLoaded = board_.dataRom().isCustomLoaded();
@@ -1043,6 +1051,8 @@ void OpenAMTX802Processor::selectPerformance(int perfIndex0to63) {
                     quietSlices = 0;
                 }
             }
+        } else {
+            board_.setActivePerformanceIndexDirect(target);
         }
         publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
     }
@@ -1051,6 +1061,7 @@ void OpenAMTX802Processor::selectPerformance(int perfIndex0to63) {
     patchDirty_.store(false, std::memory_order_relaxed);
     lastLoadedPatchBlock_ = capturePatchStateBlock();
     patchManager_.recordRecent(activePatchUri_);
+    updateHostDisplay(ChangeDetails().withProgramChanged(true).withNonParameterStateChanged(true));
     lastSession_.markDirty();
 }
 
@@ -1063,14 +1074,11 @@ void OpenAMTX802Processor::setCurrentProgram(int index) {
 }
 
 const juce::String OpenAMTX802Processor::getProgramName(int index) {
-    std::lock_guard<std::mutex> lk(boardMutex_);
     const int idx = std::clamp(index, 0, 63);
-    auto sram = board_.saveSramState();
-    const size_t off = (0x4066 - 0x2000) + static_cast<size_t>(idx) * 84 + 64;
-    std::string nm;
-    for (int i = 0; i < 20; ++i) {
-        const uint8_t c = sram[off + static_cast<size_t>(i)];
-        nm.push_back((c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : ' ');
+    char nm[24]{};
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        board_.copyPerformanceName(idx, nm, sizeof(nm));
     }
     return juce::String(idx + 1).paddedLeft('0', 2) + " " + juce::String(nm).trimEnd();
 }
@@ -1186,17 +1194,17 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
         banks.push_back(std::move(b));
     }
 
-    // User Bank files (*.oamtx)
-    {
+    // User Bank files (*.oamtx) — default + custom sub-folders
+    auto scanUserBank = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder) {
         suite::BankRecord b;
-        b.id = "tx802_user";
-        b.name = "User Patches";
+        b.id = bankId;
+        b.name = bankName;
         b.kind = suite::BankKind::User;
         b.readOnly = false;
-        const auto dir = userBanksDir();
-        if (dir.isDirectory()) {
+        b.folderPath = folder;
+        if (folder.isDirectory()) {
             int idx = 0;
-            for (const auto& f : dir.findChildFiles(juce::File::findFiles, false, "*.oamtx")) {
+            for (const auto& f : folder.findChildFiles(juce::File::findFiles, false, "*.oamtx")) {
                 suite::PatchRecord rec;
                 rec.uri = "file://" + f.getFullPathName();
                 rec.bankId = b.id;
@@ -1210,6 +1218,14 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
             }
         }
         banks.push_back(std::move(b));
+    };
+
+    const auto rootDir = userBanksDir();
+    scanUserBank("tx802_user", "User Patches", rootDir);
+    if (rootDir.isDirectory()) {
+        for (const auto& sub : rootDir.findChildFiles(juce::File::findDirectories, false)) {
+            scanUserBank("tx802_user_" + sub.getFileName(), sub.getFileName(), sub);
+        }
     }
 
     patchManager_.setBanks(std::move(banks));
@@ -1248,7 +1264,7 @@ bool OpenAMTX802Processor::loadPatchRecord(const suite::PatchRecord& rec) {
     if (rec.sourceFile.existsAsFile()) {
         juce::MemoryBlock mb;
         if (rec.sourceFile.loadFileAsData(mb) && mb.getSize() > 0) {
-            applyPatchStateBlock(mb);
+            applyPatchStateBlock(mb, true);
             activePatchName_ = rec.name;
             activePatchUri_ = rec.uri;
             patchDirty_.store(false, std::memory_order_relaxed);
@@ -1279,6 +1295,51 @@ bool OpenAMTX802Processor::saveCurrentUserPatch(const juce::String& name, const 
         patchManager_.setMetadata(activePatchUri_, meta);
     }
     return true;
+}
+
+bool OpenAMTX802Processor::createUserPatchBank(const juce::String& name) {
+    const auto safe = juce::File::createLegalFileName(name.trim());
+    if (safe.isEmpty()) return false;
+    const bool ok = userBanksDir().getChildFile(safe).createDirectory().wasOk();
+    rebuildPatchBanks();
+    return ok;
+}
+
+bool OpenAMTX802Processor::renameUserPatchBank(const juce::String& bankId, const juce::String& newName) {
+    const auto safe = juce::File::createLegalFileName(newName.trim());
+    if (safe.isEmpty() || bankId == "tx802_user") return false;
+    for (const auto& b : patchManager_.banks()) {
+        if (b.id == bankId && b.kind == suite::BankKind::User && b.folderPath.isDirectory()) {
+            const bool ok = b.folderPath.moveFileTo(b.folderPath.getParentDirectory().getChildFile(safe));
+            rebuildPatchBanks();
+            return ok;
+        }
+    }
+    return false;
+}
+
+bool OpenAMTX802Processor::duplicateUserPatchBank(const juce::String& bankId) {
+    for (const auto& b : patchManager_.banks()) {
+        if (b.id == bankId && b.kind == suite::BankKind::User && b.folderPath.isDirectory()) {
+            const auto dst = userBanksDir().getChildFile(b.folderPath.getFileName() + " Copy");
+            const bool ok = b.folderPath.copyDirectoryTo(dst);
+            rebuildPatchBanks();
+            return ok;
+        }
+    }
+    return false;
+}
+
+bool OpenAMTX802Processor::deleteUserPatchBank(const juce::String& bankId) {
+    if (bankId == "tx802_user") return false;
+    for (const auto& b : patchManager_.banks()) {
+        if (b.id == bankId && b.kind == suite::BankKind::User && b.folderPath.isDirectory()) {
+            const bool ok = b.folderPath.deleteRecursively();
+            rebuildPatchBanks();
+            return ok;
+        }
+    }
+    return false;
 }
 
 void OpenAMTX802Processor::initCurrentPatch() {
@@ -1326,7 +1387,7 @@ void OpenAMTX802Processor::copyPatchToClipboard() {
 void OpenAMTX802Processor::pastePatchFromClipboard() {
     if (clipboardPatchBlock_.getSize() > 0) {
         pushUndoSnapshot();
-        applyPatchStateBlock(clipboardPatchBlock_);
+        applyPatchStateBlock(clipboardPatchBlock_, true);
         patchDirty_.store(true, std::memory_order_relaxed);
     }
 }
@@ -1478,9 +1539,33 @@ juce::MemoryBlock OpenAMTX802Processor::capturePatchStateBlock() {
     return mb;
 }
 
-void OpenAMTX802Processor::applyPatchStateBlock(const juce::MemoryBlock& mb) {
+void OpenAMTX802Processor::applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked) {
     if (mb.getSize() == 0) return;
+
+    // Preserve currently locked APVTS parameters & MIDI CC lock map across patch loads/pastes,
+    // while allowing Undo/Redo/A-B/Revert to restore the user's exact edit snapshot.
+    std::vector<std::pair<juce::String, float>> lockedVals;
+    juce::ValueTree savedCcTree("SavedMidiCc");
+    if (preserveLocked) {
+        for (auto* p : getParameters()) {
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(p)) {
+                const auto id = ranged->getParameterID();
+                if (midiCc_.isLocked(id))
+                    lockedVals.emplace_back(id, ranged->getValue());
+            }
+        }
+        midiCc_.writeState(savedCcTree);
+    }
+
     setStateInformation(mb.getData(), static_cast<int>(mb.getSize()));
+
+    if (preserveLocked) {
+        midiCc_.restoreState(savedCcTree);
+        for (const auto& [id, normVal] : lockedVals) {
+            if (auto* p = apvts_.getParameter(id))
+                p->setValueNotifyingHost(normVal);
+        }
+    }
 }
 
 void OpenAMTX802Processor::getStateInformation(juce::MemoryBlock& destData) {
@@ -1525,7 +1610,10 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
         if (!isV2 && !isV1)
             return;
 
-        // 1. Restore APVTS + MIDI CC mappings cleanly (preserve locked master section if configured)
+        // 1. Restore APVTS + MIDI CC mappings cleanly (preserve locked master section if configured BEFORE fromXml!)
+        const bool prevLock = extSettings_.rt.lockMasterSection;
+        const float prevMasterDb = extSettings_.rt.masterVolumeDb;
+        const int prevLimiterMode = extSettings_.rt.limiterMode;
         const float savedMasterGain = apvts_.getRawParameterValue("masterGain")->load();
         if (isV2) {
             if (auto* apvtsXml = xml->getChildByName(apvts_.state.getType())) {
@@ -1535,6 +1623,11 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
             }
             if (auto* extXml = xml->getChildByName("OpenAMExtendedSettings")) {
                 extSettings_.fromXml(extXml);
+                if (prevLock) {
+                    extSettings_.rt.lockMasterSection = true;
+                    extSettings_.rt.masterVolumeDb = prevMasterDb;
+                    extSettings_.rt.limiterMode = prevLimiterMode;
+                }
                 rtSettingsBuf_.publish(extSettings_.rt);
                 updateLatencyOnMessageThread();
             }
@@ -1550,7 +1643,7 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
             midiCc_.restoreState(vt);
         }
 
-        if (extSettings_.rt.lockMasterSection) {
+        if (prevLock || extSettings_.rt.lockMasterSection) {
             if (auto* p = apvts_.getParameter("masterGain"))
                 p->setValueNotifyingHost(p->convertTo0to1(savedMasterGain));
         }
@@ -1588,6 +1681,9 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
                     board_.loadLiveEditBuffer(liveBytes);
                 }
             }
+            const int savedPerfAttr = xml->getIntAttribute("currentPerf", -1);
+            if (savedPerfAttr >= 0 && savedPerfAttr < 64 && !board_.isRomLoaded())
+                board_.setActivePerformanceIndexDirect(savedPerfAttr);
             publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
         }
 

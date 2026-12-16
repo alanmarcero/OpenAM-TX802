@@ -121,11 +121,17 @@ public:
     void syncTgVoiceToSynth(int tg0to7);
 
     // Quick-access helpers inspecting live TX802 SRAM state (read-only)
-    uint8_t currentPerformanceNumber() const { return sram_[0x597D - 0x2000]; } // 0..63
+    uint8_t currentPerformanceNumber() const { return sram_[0x597D - 0x2000] & 0x3F; } // 0..63
+    void setActivePerformanceIndexDirect(int idx0to63);
     uint8_t currentMode() const { return sram_[0x5964 - 0x2000]; }              // 0=PS,1=VS,2=SY,3=UT,4=PE,5=V1,6=V2,7=ST
     uint8_t currentSelectedTg() const { return sram_[0x596B - 0x2000] & 7; }
     std::string currentPerformanceName() const;
     std::string tgVoiceName(int tg0to7) const;
+    // Zero-allocation C-string copy helpers safe for real-time audio-thread snapshots
+    void copyPerformanceName(int idx0to63, char* dst, size_t dstSize) const noexcept;
+    void copyCurrentPerformanceName(char* dst, size_t dstSize) const noexcept;
+    void copyTgVoiceName(int tg0to7, char* dst, size_t dstSize) const noexcept;
+    void copyRomVersion(char* dst, size_t dstSize) const noexcept;
     uint8_t tgMidiChannel(int tg0to7) const;    // 0..15=Ch1..16, 16=OMNI, 17=OFF
     uint8_t tgOutputAssign(int tg0to7) const;   // 0=OFF, 1=I(L), 2=II(R), 3=I+II
     uint8_t tgOutputVolume(int tg0to7) const;   // 0..99
@@ -152,6 +158,11 @@ public:
         std::array<OpInfo, 6> ops{}; // [0]=OP6 .. [5]=OP1
     };
     VoiceInspector inspectTgVoice(int tg0to7) const;
+    // Zero-allocation RT-safe variant writing directly into fixed caller fields
+    void inspectTgVoiceFixed(int tg0to7, char* voiceNameDst, size_t voiceNameSize,
+                             uint8_t& algorithm, uint8_t& feedback, uint8_t& opEnableMask,
+                             uint8_t& lfoWave, uint8_t& lfoSpeed, bool& monoMode,
+                             std::array<VoiceInspector::OpInfo, 6>& ops) const noexcept;
 
     // Direct hardware inspection
     HD63B03Y& cpu() { return cpu_; }

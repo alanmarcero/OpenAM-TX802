@@ -36,6 +36,7 @@ add_library(tx802_core STATIC
     src/dsp/YM2604_OPS2.cpp
 )
 target_include_directories(tx802_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+set_target_properties(tx802_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Headless hardware verification test
 add_executable(test_tx802_hw tests/test_tx802_hw.cpp)
