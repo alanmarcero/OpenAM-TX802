@@ -1,7 +1,13 @@
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/plugin/PluginEditor.h"
+#include "../src/plugin/faceplate/PanelGeometry.h"
+#include "../src/plugin/faceplate/PanelLabels.h"
+#include "../src/plugin/faceplate/ChassisBake.h"
+#include "../src/plugin/faceplate/FaceplateFrame.h"
+#include "../src/plugin/faceplate/BloomPass.h"
 #include "../src/suite/WavDragButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <vector>
@@ -180,6 +186,11 @@ bool runVerifyUiSuite() {
         cartSyx.deleteFile();
         if (!ok)
             return fail("Loading 4104-byte Virtual RAM4 cartridge .syx without ROM failed (or deadlocked)");
+        juce::AudioBuffer<float> cartBuf(2, 64);
+        juce::MidiBuffer cartMidi;
+        proc.processBlock(cartBuf, cartMidi);
+        if (!proc.getUiSnapshot().cartridgeLoaded)
+            return fail("cartridgeLoaded must follow hasVirtualCartridge");
     }
 
     // 6c. Regression: lockMasterSection preserved across setStateInformation when incoming blob has lock=false
@@ -315,6 +326,215 @@ bool runVerifyUiSuite() {
         txEd->setOverlayMode(2); // Extended Settings
         txEd->setOverlayMode(3); // Interactive 6-Op FM Editor
         txEd->setOverlayMode(0);
+
+        if (txEd->panelKeyBoundsForTest(tx802::PanelKey::TG1)
+                != tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1))
+            return fail("TG1 must be placed from PanelGeometry");
+        if (txEd->panelKeyBoundsForTest(tx802::PanelKey::Enter).getX()
+                <= txEd->panelKeyBoundsForTest(tx802::PanelKey::Store).getRight())
+            return fail("keypad must sit to the right of STORE/COMPARE");
+        if (!txEd->auditionKeyboardIsOnShelfForTest())
+            return fail("audition keyboard must sit under the 2U plate");
+        if (!txEd->wheelsVisibleForTest())
+            return fail("pitch and mod wheels must be visible in the default layout");
+        txEd->setKeyboardVisible(false);
+        if (!txEd->toolRowVisibleForTest())
+            return fail("LOAD ROM row must stay when the keyboard is hidden");
+        txEd->setKeyboardVisible(true);
+        if (!txEd->powerCapIsOnFaceForTest())
+            return fail("POWER must be on the 2U plate");
+        if (!txEd->cartridgeSlotIsOnFaceForTest())
+            return fail("CARTRIDGE must be on the 2U plate");
+    }
+
+    if (tx802::faceplate::validateLayout().isNotEmpty())
+        return fail(tx802::faceplate::validateLayout().toRawUTF8());
+    if (tx802::faceplate::validateLabels().isNotEmpty())
+        return fail(tx802::faceplate::validateLabels().toRawUTF8());
+    if (tx802::faceplate::material(tx802::faceplate::MaterialId::ChassisPaint).roughness != 0.62f)
+        return fail("chassis roughness");
+    if (tx802::faceplate::kLedOn != 0xFFE23A2Eu)
+        return fail("LED must be LN242RP red");
+    if (tx802::faceplate::primary(tx802::PanelKey::Store) != "STORE/COMPARE")
+        return fail("STORE/COMPARE key top");
+    if (tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1).getY()
+            <= tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdBezel).getBottom())
+        return fail("TG row must sit below the LCD");
+
+    {
+        tx802::faceplate::ChassisBake bake;
+        auto first = bake.litChassis(1440, 267);
+        if (first.getWidth() != 1440 || first.isNull())
+            return fail("chassis bake size");
+        bake.litChassis(1440, 267);
+        if (bake.bakeCount() != 1)
+            return fail("chassis rebaked at the same size");
+        const auto px = first.getPixelAt(720, 20);
+        if (px.getBrightness() > 0.25f)
+            return fail("open plate should be matte black, not a gray UI panel");
+    }
+
+    {
+        tx802::faceplate::ChassisBake caps;
+        tx802::faceplate::FaceplateView upView;
+        juce::Image upImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(upImg, upView, caps, nullptr);
+        const auto store = tx802::faceplate::panelKeyPx(tx802::PanelKey::Store);
+        const auto up = upImg.getPixelAt(store.getCentreX(), store.getCentreY());
+
+        tx802::faceplate::FaceplateView downView;
+        downView.keyDown[static_cast<size_t>(tx802::PanelKey::Store)] = true;
+        juce::Image downImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(downImg, downView, caps, nullptr);
+        const auto down = downImg.getPixelAt(store.getCentreX(), store.getCentreY());
+        if (down.getBrightness() + 0.02f >= up.getBrightness())
+            return fail("a held STORE/COMPARE cap must sit darker in the well");
+
+        const auto model = tx802::faceplate::silkPx(tx802::faceplate::SilkId::Model);
+        const auto word = upImg.getPixelAt(model.getCentreX(), model.getCentreY());
+        if (word.getRed() <= word.getGreen() + 40)
+            return fail("TX802 wordmark must stay red");
+    }
+
+    {
+        auto dist2 = [](juce::Colour a, juce::Colour b) {
+            const int dr = static_cast<int>(a.getRed()) - static_cast<int>(b.getRed());
+            const int dg = static_cast<int>(a.getGreen()) - static_cast<int>(b.getGreen());
+            const int db = static_cast<int>(a.getBlue()) - static_cast<int>(b.getBlue());
+            return dr * dr + dg * dg + db * db;
+        };
+        auto litDotOfA = []() {
+            const auto glass = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdGlass);
+            const auto active = glass.reduced(4);
+            const float cellW = static_cast<float>(active.getWidth()) / 40.0f;
+            const float cellH = static_cast<float>(active.getHeight()) / 2.0f;
+            const float charW = cellW * 0.84f;
+            const float charH = cellH * 0.82f;
+            const float dotW = charW / 5.0f;
+            const float dotH = charH / 8.0f;
+            const float padX = (cellW - charW) * 0.5f;
+            const float padY = (cellH - charH) * 0.5f;
+            const auto glyph = tx802::HD44780::getGlyph(static_cast<uint8_t>('A'), {});
+            for (int py = 0; py < 8; ++py) {
+                const uint8_t bits = glyph[static_cast<size_t>(py)];
+                for (int px = 0; px < 5; ++px) {
+                    if (((bits >> (4 - px)) & 1) == 0) continue;
+                    const float dx = static_cast<float>(active.getX()) + padX + static_cast<float>(px) * dotW;
+                    const float dy = static_cast<float>(active.getY()) + padY + static_cast<float>(py) * dotH;
+                    const int x0 = static_cast<int>(std::floor(dx));
+                    const int y0 = static_cast<int>(std::floor(dy));
+                    const int x1 = std::max(x0 + 1, static_cast<int>(std::floor(dx + dotW)));
+                    const int y1 = std::max(y0 + 1, static_cast<int>(std::floor(dy + dotH)));
+                    return juce::Point<int>((x0 + x1) / 2, (y0 + y1) / 2);
+                }
+            }
+            return juce::Point<int>(active.getX(), active.getY());
+        };
+
+        tx802::faceplate::ChassisBake lcdBake;
+        tx802::faceplate::FaceplateView view;
+        view.romLoaded = true;
+        view.displayOn = true;
+        view.lcd.line0[0] = 'A';
+        view.tgLedOn[0] = true;
+        juce::Image litImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(litImg, view, lcdBake, nullptr);
+        const auto dot = litDotOfA();
+        const auto glass = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdGlass);
+        const auto glyphPx = litImg.getPixelAt(dot.x, dot.y);
+        const auto marginPx = litImg.getPixelAt(glass.getX() + 2, glass.getY() + 2);
+        if (glyphPx.getBrightness() >= marginPx.getBrightness())
+            return fail("lit LCD glyph must be darker than the backlight");
+        const auto led = tx802::faceplate::tgLedPx(0);
+        const auto ledPx = litImg.getPixelAt(led.getCentreX(), led.getCentreY());
+        const auto red = juce::Colour(tx802::faceplate::kLedOn);
+        const auto mint = juce::Colour(0xFF52FFA6);
+        if (dist2(ledPx, red) >= dist2(ledPx, mint))
+            return fail("TG lamp must be LN242RP red");
+
+        tx802::faceplate::FaceplateView off;
+        juce::Image offImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(offImg, off, lcdBake, nullptr);
+        if (offImg.getPixelAt(glass.getCentreX(), glass.getCentreY()).getBrightness() >= 0.2f)
+            return fail("unpowered LCD glass must stay dark");
+    }
+
+    {
+        tx802::faceplate::FaceplateView dark;
+        for (int i = 0; i < 32; ++i) dark.keyDown[static_cast<size_t>(i)] = true;
+        auto mask = tx802::faceplate::BloomPass::makeEmissive(dark, 1440, 267);
+        if (mask.getPixelAt(mask.getWidth() / 2, mask.getHeight() / 2).getAlpha() != 0)
+            return fail("held keys must not be emissive");
+
+        tx802::faceplate::FaceplateView lit;
+        lit.romLoaded = true;
+        lit.displayOn = true;
+        lit.lcd.line0[0] = 'A';
+        lit.tgLedOn[0] = true;
+        auto em = tx802::faceplate::BloomPass::makeEmissive(lit, 1440, 267);
+        const auto model = tx802::faceplate::silkPx(tx802::faceplate::SilkId::Model);
+        const int mx = model.getCentreX() * em.getWidth() / 1440;
+        const int my = model.getCentreY() * em.getHeight() / 267;
+        if (em.getPixelAt(mx, my).getAlpha() != 0)
+            return fail("TX802 wordmark must not be in the emissive mask");
+
+        juce::Image dot(juce::Image::ARGB, 32, 32, true);
+        dot.setPixelAt(16, 16, juce::Colours::white);
+        tx802::faceplate::BloomPass::kawaseCpu(dot);
+        if (dot.getPixelAt(16, 16).getBrightness() <= dot.getPixelAt(4, 4).getBrightness())
+            return fail("Kawase must spread a point into a halo");
+
+        tx802::faceplate::ChassisBake bloomBake;
+        juce::Image bloomImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(bloomImg, lit, bloomBake, nullptr);
+        const auto glass = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdGlass);
+        const auto bezel = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdBezel);
+        auto glyphDot = [&]() {
+            const auto active = glass.reduced(4);
+            const float cellW = static_cast<float>(active.getWidth()) / 40.0f;
+            const float cellH = static_cast<float>(active.getHeight()) / 2.0f;
+            const float charW = cellW * 0.84f;
+            const float charH = cellH * 0.82f;
+            const float dotW = charW / 5.0f;
+            const float dotH = charH / 8.0f;
+            const float padX = (cellW - charW) * 0.5f;
+            const float padY = (cellH - charH) * 0.5f;
+            const auto glyph = tx802::HD44780::getGlyph(static_cast<uint8_t>('A'), {});
+            for (int py = 0; py < 8; ++py) {
+                const uint8_t bits = glyph[static_cast<size_t>(py)];
+                for (int px = 0; px < 5; ++px) {
+                    if (((bits >> (4 - px)) & 1) == 0) continue;
+                    const float dx = static_cast<float>(active.getX()) + padX + static_cast<float>(px) * dotW;
+                    const float dy = static_cast<float>(active.getY()) + padY + static_cast<float>(py) * dotH;
+                    const int x0 = static_cast<int>(std::floor(dx));
+                    const int y0 = static_cast<int>(std::floor(dy));
+                    const int x1 = std::max(x0 + 1, static_cast<int>(std::floor(dx + dotW)));
+                    const int y1 = std::max(y0 + 1, static_cast<int>(std::floor(dy + dotH)));
+                    return juce::Point<int>((x0 + x1) / 2, (y0 + y1) / 2);
+                }
+            }
+            return juce::Point<int>(glass.getCentreX(), glass.getCentreY());
+        }();
+        if (bloomImg.getPixelAt(glyphDot.x, glyphDot.y).getBrightness()
+                >= bloomImg.getPixelAt(glass.getX() + 2, glass.getY() + 2).getBrightness())
+            return fail("bloom must not turn LCD glyphs into lamps");
+        const int outsideX = bezel.getCentreX();
+        const int outsideY = std::max(0, bezel.getY() - 10);
+        if (bloomImg.getPixelAt(outsideX, outsideY).getBrightness()
+                <= bloomImg.getPixelAt(1, 1).getBrightness())
+            return fail("LCD halo must brighten the plate outside the bezel");
+
+        std::array<double, 20> samples{};
+        for (int i = 0; i < 20; ++i) {
+            juce::Image frame(juce::Image::ARGB, 1440, 267, true);
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            tx802::faceplate::FaceplateFrame::composite(frame, lit, bloomBake, nullptr);
+            samples[static_cast<size_t>(i)] = juce::Time::getMillisecondCounterHiRes() - t0;
+        }
+        std::sort(samples.begin(), samples.end());
+        const double median = 0.5 * (samples[9] + samples[10]);
+        if (median > 16.0)
+            return fail("composite median exceeds 16 ms");
     }
 
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";

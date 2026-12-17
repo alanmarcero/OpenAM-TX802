@@ -896,6 +896,7 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
     board_.copyRomVersion(pod.romVersion, sizeof(pod.romVersion));
     copyStrToFixed(pod.romFileName, sizeof(pod.romFileName), loadedRomNameBuf_.data());
     pod.romLoaded = board_.isRomLoaded();
+    pod.cartridgeLoaded = board_.hasVirtualCartridge();
     pod.previewShowcase = false;
     pod.customDataRomLoaded = board_.dataRom().isCustomLoaded();
     pod.midiActivity = midiActivityHoldSamples_ > 0;
@@ -945,6 +946,7 @@ OpenAMTX802Processor::UiSnapshot OpenAMTX802Processor::getUiSnapshot() const {
     s.romVersion = pod.romVersion;
     s.romFileName = pod.romFileName;
     s.romLoaded = pod.romLoaded;
+    s.cartridgeLoaded = pod.cartridgeLoaded;
     s.previewShowcase = pod.previewShowcase;
     s.customDataRomLoaded = pod.customDataRomLoaded;
     s.midiActivity = pod.midiActivity;
