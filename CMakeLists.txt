@@ -103,6 +103,9 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/PanelGeometry.cpp
         src/plugin/faceplate/PanelLabels.h
         src/plugin/faceplate/PanelLabels.cpp
+        src/plugin/faceplate/FaceplateView.h
+        src/plugin/StudioShelf.h
+        src/plugin/StudioShelf.cpp
     )
 
     target_compile_definitions(OpenAM_TX802 PUBLIC
@@ -146,6 +149,9 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/PanelGeometry.cpp
         src/plugin/faceplate/PanelLabels.h
         src/plugin/faceplate/PanelLabels.cpp
+        src/plugin/faceplate/FaceplateView.h
+        src/plugin/StudioShelf.h
+        src/plugin/StudioShelf.cpp
     )
     target_compile_definitions(render_screenshot PRIVATE
         JUCE_WEB_BROWSER=0
