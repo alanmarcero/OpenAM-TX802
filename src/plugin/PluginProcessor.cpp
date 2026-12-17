@@ -375,6 +375,8 @@ void OpenAMTX802Processor::reset() {
     limiter_.reset();
     midiOutFramer_.reset();
     activeMidiNotes_.fill(false);
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
     testChordActive_ = false;
     testChordRemainingSamples_ = 0;
     std::lock_guard<std::mutex> lk(boardMutex_);
@@ -648,6 +650,8 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const int val = msg.getControllerValue();
             if (cc == 120) {
                 activeMidiNotes_.fill(false);
+                activeNotesChLo_.fill(0);
+                activeNotesChHi_.fill(0);
                 board_.synth().panicAllVoices();
                 board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
                 continue;
@@ -661,7 +665,24 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 continue;
             }
             if (cc == 123) {
-                activeMidiNotes_.fill(false);
+                const uint8_t ch = static_cast<uint8_t>(raw[0] & 0x0Fu);
+                const uint64_t lo = activeNotesChLo_[ch];
+                const uint64_t hi = activeNotesChHi_[ch];
+                activeNotesChLo_[ch] = 0;
+                activeNotesChHi_[ch] = 0;
+                if (board_.isRomLoaded()) {
+                    board_.sendMidiCC(ch, 64, 0);
+                    for (uint8_t n = 0; n < 64; ++n) {
+                        if ((lo >> n) & 1ULL) board_.sendMidiNoteOff(ch, n);
+                        if ((hi >> n) & 1ULL) board_.sendMidiNoteOff(ch, static_cast<uint8_t>(n + 64));
+                    }
+                }
+                uint64_t anyLo = 0, anyHi = 0;
+                for (size_t c = 0; c < 16; ++c) { anyLo |= activeNotesChLo_[c]; anyHi |= activeNotesChHi_[c]; }
+                for (size_t n = 0; n < 64; ++n) {
+                    activeMidiNotes_[n] = ((anyLo >> n) & 1ULL) != 0;
+                    activeMidiNotes_[n + 64] = ((anyHi >> n) & 1ULL) != 0;
+                }
                 board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
                 continue;
             }
@@ -689,7 +710,12 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const int nn = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                  static_cast<suite::ScaleLockType>(rt.scaleLockType));
             const uint8_t vel = static_cast<uint8_t>(suite::shapeVelocity127(msg.getVelocity(), rt.velocityCurve));
-            if (nn >= 0 && nn < 128) activeMidiNotes_[static_cast<size_t>(nn)] = true;
+            if (nn >= 0 && nn < 128) {
+                activeMidiNotes_[static_cast<size_t>(nn)] = true;
+                const size_t ch = raw[0] & 0x0Fu;
+                if (nn < 64) activeNotesChLo_[ch] |= (1ULL << nn);
+                else         activeNotesChHi_[ch] |= (1ULL << (nn - 64));
+            }
             uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(nn & 0x7F), vel};
             board_.sendMidiBytes(shaped, 3);
             midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
@@ -699,7 +725,17 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         if (msg.isNoteOff()) {
             const int nn = suite::applyScaleLock(msg.getNoteNumber(), rt.scaleLockRoot,
                                                  static_cast<suite::ScaleLockType>(rt.scaleLockType));
-            if (nn >= 0 && nn < 128) activeMidiNotes_[static_cast<size_t>(nn)] = false;
+            if (nn >= 0 && nn < 128) {
+                const size_t ch = raw[0] & 0x0Fu;
+                if (nn < 64) activeNotesChLo_[ch] &= ~(1ULL << nn);
+                else         activeNotesChHi_[ch] &= ~(1ULL << (nn - 64));
+                bool stillHeld = false;
+                for (size_t c = 0; c < 16; ++c) {
+                    const uint64_t m = (nn < 64) ? activeNotesChLo_[c] : activeNotesChHi_[c];
+                    if ((m >> (nn & 63)) & 1ULL) { stillHeld = true; break; }
+                }
+                activeMidiNotes_[static_cast<size_t>(nn)] = stillHeld;
+            }
             uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(nn & 0x7F), rawSize > 2 ? raw[2] : uint8_t(0)};
             board_.sendMidiBytes(shaped, 3);
             midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
@@ -1016,6 +1052,8 @@ void OpenAMTX802Processor::reboot(bool holdDiag89) {
     std::lock_guard<std::mutex> lk(boardMutex_);
     for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
     activeMidiNotes_.fill(false);
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
     testChordActive_ = false;
     board_.powerOn(holdDiag89);
     publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
@@ -1025,6 +1063,8 @@ void OpenAMTX802Processor::factoryResetSram() {
     std::lock_guard<std::mutex> lk(boardMutex_);
     for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
     activeMidiNotes_.fill(false);
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
     testChordActive_ = false;
     board_.initializeFactorySram();
     if (board_.isRomLoaded())
