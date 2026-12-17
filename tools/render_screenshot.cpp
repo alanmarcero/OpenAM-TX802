@@ -186,6 +186,11 @@ bool runVerifyUiSuite() {
         cartSyx.deleteFile();
         if (!ok)
             return fail("Loading 4104-byte Virtual RAM4 cartridge .syx without ROM failed (or deadlocked)");
+        juce::AudioBuffer<float> cartBuf(2, 64);
+        juce::MidiBuffer cartMidi;
+        proc.processBlock(cartBuf, cartMidi);
+        if (!proc.getUiSnapshot().cartridgeLoaded)
+            return fail("cartridgeLoaded must follow hasVirtualCartridge");
     }
 
     // 6c. Regression: lockMasterSection preserved across setStateInformation when incoming blob has lock=false
@@ -336,6 +341,10 @@ bool runVerifyUiSuite() {
         if (!txEd->toolRowVisibleForTest())
             return fail("LOAD ROM row must stay when the keyboard is hidden");
         txEd->setKeyboardVisible(true);
+        if (!txEd->powerCapIsOnFaceForTest())
+            return fail("POWER must be on the 2U plate");
+        if (!txEd->cartridgeSlotIsOnFaceForTest())
+            return fail("CARTRIDGE must be on the 2U plate");
     }
 
     if (tx802::faceplate::validateLayout().isNotEmpty())

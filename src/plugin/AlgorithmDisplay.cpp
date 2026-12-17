@@ -79,28 +79,8 @@ void AlgorithmDisplay::setVoiceInfo(const TX802Board::VoiceInspector& info, int 
 
 void AlgorithmDisplay::paint(juce::Graphics& g) {
     auto b = getLocalBounds().toFloat();
-
-    // Recessed oscilloscope-style smoked CRT glass bay
-    juce::ColourGradient bgGrad(juce::Colour(0xFF0A1013), b.getX(), b.getY(),
-                                juce::Colour(0xFF060A0C), b.getX(), b.getBottom(), false);
-    g.setGradientFill(bgGrad);
-    g.fillRoundedRectangle(b, 5.0f);
-
-    // Subtle oscilloscope reticle grid inside the display
-    g.saveState();
-    juce::Path clip;
-    clip.addRoundedRectangle(b.reduced(1.5f), 4.0f);
-    g.reduceClipRegion(clip);
-    g.setColour(juce::Colour(0xFF1A2C32).withAlpha(0.32f));
-    for (float x = b.getX() + 18.0f; x < b.getRight(); x += 18.0f)
-        g.drawVerticalLine(static_cast<int>(x), b.getY() + 22.0f, b.getBottom() - 2.0f);
-    for (float y = b.getY() + 34.0f; y < b.getBottom(); y += 18.0f)
-        g.drawHorizontalLine(static_cast<int>(y), b.getX() + 2.0f, b.getRight() - 2.0f);
-    g.restoreState();
-
-    // Inner bezel outline
-    g.setColour(juce::Colour(0xFF213138));
-    g.drawRoundedRectangle(b.reduced(0.5f), 5.0f, 1.0f);
+    g.setColour(juce::Colour(0xFFD9D4C8));
+    g.fillRect(b);
 
     if (!romLoaded_) {
         g.setColour(juce::Colour(0xFF546872));
@@ -118,7 +98,7 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
     g.fillRoundedRectangle(tgPill, 2.5f);
     g.setColour(juce::Colour(0xFF3CE0B2).withAlpha(0.7f));
     g.drawRoundedRectangle(tgPill, 2.5f, 0.8f);
-    g.setColour(juce::Colour(0xFF64F8CC));
+    g.setColour(juce::Colour(0xFF1A1A1A));
     g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
     g.drawText("TG" + juce::String(selectedTg_ + 1), tgPill, juce::Justification::centred, false);
 
@@ -291,7 +271,7 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
         float gap = 1.2f;
         float segW = (barRect.getWidth() - gap * (segs - 1)) / static_cast<float>(segs);
         int litSegs = enabled ? static_cast<int>(std::round((op.ol / 99.0f) * segs)) : 0;
-        juce::Colour onCol = carrier ? juce::Colour(0xFF3CE0B0) : juce::Colour(0xFFEA9C46);
+        juce::Colour onCol = carrier ? juce::Colour(0xFF1A1A1A) : juce::Colour(0xFFEA9C46);
 
         for (int s = 0; s < segs; ++s) {
             float sx = barRect.getX() + static_cast<float>(s) * (segW + gap);

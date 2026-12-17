@@ -152,6 +152,7 @@ public:
         std::string romVersion;
         std::string romFileName;
         bool romLoaded = false;
+        bool cartridgeLoaded = false;
         bool previewShowcase = false;
         bool customDataRomLoaded = false;
         bool midiActivity = false;
@@ -233,6 +234,7 @@ private:
         char romVersion[32]{};
         char romFileName[64]{};
         bool romLoaded = false;
+        bool cartridgeLoaded = false;
         bool previewShowcase = false;
         bool customDataRomLoaded = false;
         bool midiActivity = false;
