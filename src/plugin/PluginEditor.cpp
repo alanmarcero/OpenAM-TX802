@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "StudioShelf.h"
+#include "faceplate/FaceplateFrame.h"
 #include "faceplate/FaceplateView.h"
 #include "faceplate/PanelGeometry.h"
 #include <algorithm>
@@ -629,13 +630,11 @@ public:
         return hwButtons_[idx]->getBounds();
     }
 
-    void setKeyboardVisible(bool vis) {
-        kbVisible_ = vis;
-        repaint();
-    }
+    void setKeyboardVisible(bool) {}
 
     void setDragHover(bool h) {
         dragHover_ = h;
+        view_.dragHover = h;
         repaint();
     }
 
@@ -692,288 +691,10 @@ public:
     }
 
     void paint(juce::Graphics& g) override {
-        auto bounds = getLocalBounds().toFloat();
-
-        g.fillAll(juce::Colour(0xFF07090B));
-
-        drawRackEar(g, juce::Rectangle<float>(3.0f, 6.0f, 25.0f, bounds.getHeight() - 12.0f), true);
-        drawRackEar(g, juce::Rectangle<float>(bounds.getRight() - 28.0f, 6.0f, 25.0f, bounds.getHeight() - 12.0f), false);
-
-        auto face = juce::Rectangle<float>(28.0f, 6.0f, bounds.getWidth() - 56.0f, bounds.getHeight() - 12.0f);
-        juce::ColourGradient faceGrad(juce::Colour(0xFF20262B), face.getCentreX(), face.getY(),
-                                      juce::Colour(0xFF13171A), face.getCentreX(), face.getBottom(), false);
-        faceGrad.addColour(0.22, juce::Colour(0xFF1B2126));
-        g.setGradientFill(faceGrad);
-        g.fillRoundedRectangle(face, 4.0f);
-
-        g.saveState();
-        juce::Path faceClip;
-        faceClip.addRoundedRectangle(face, 4.0f);
-        g.reduceClipRegion(faceClip);
-        for (int y = static_cast<int>(face.getY()); y < static_cast<int>(face.getBottom()); y += 3) {
-            float alpha = ((y * 37) % 11 == 0) ? 0.026f : 0.012f;
-            g.setColour(((y & 1) == 0 ? juce::Colours::white : juce::Colours::black).withAlpha(alpha));
-            g.drawHorizontalLine(y, face.getX(), face.getRight());
-        }
-        juce::ColourGradient topSheen(juce::Colours::white.withAlpha(0.055f), face.getCentreX(), face.getY(),
-                                      juce::Colours::transparentWhite, face.getCentreX(), face.getY() + 62.0f, false);
-        g.setGradientFill(topSheen);
-        g.fillRect(face.withHeight(64.0f));
-        g.restoreState();
-
-        g.setColour(juce::Colour(0xFF3E4B53).withAlpha(0.75f));
-        g.drawHorizontalLine(static_cast<int>(face.getY() + 0.5f), face.getX() + 4.0f, face.getRight() - 4.0f);
-        g.setColour(juce::Colour(0xFF2B353C));
-        g.drawRoundedRectangle(face, 4.0f, 1.1f);
-
-        auto badge = juce::Rectangle<float>(44.0f, 19.0f, 26.0f, 26.0f);
-        g.setColour(juce::Colour(0xFF10181C));
-        g.fillRoundedRectangle(badge, 5.0f);
-        g.setColour(juce::Colour(0xFF38D9AA).withAlpha(0.8f));
-        g.drawRoundedRectangle(badge, 5.0f, 1.1f);
-        juce::Path wave;
-        wave.startNewSubPath(badge.getX() + 4.0f, badge.getCentreY());
-        wave.cubicTo(badge.getX() + 8.5f, badge.getY() + 4.0f,
-                     badge.getX() + 12.5f, badge.getBottom() - 4.0f,
-                     badge.getCentreX(), badge.getCentreY());
-        wave.cubicTo(badge.getCentreX() + 3.5f, badge.getY() + 5.0f,
-                     badge.getRight() - 6.5f, badge.getBottom() - 5.0f,
-                     badge.getRight() - 4.0f, badge.getCentreY());
-        g.setColour(juce::Colour(0xFF56F2C4));
-        g.strokePath(wave, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        g.setColour(juce::Colour(0xFFF4FAFB));
-        g.setFont(juce::FontOptions(20.5f, juce::Font::bold));
-        g.drawText("YAMAHA  TX802", 78, 14, 195, 24, juce::Justification::centredLeft);
-
-        auto specPill = juce::Rectangle<float>(252.0f, 18.0f, 100.0f, 16.0f);
-        g.setColour(juce::Colour(0xFF142422));
-        g.fillRoundedRectangle(specPill, 3.0f);
-        g.setColour(juce::Colour(0xFF36C89E).withAlpha(0.55f));
-        g.drawRoundedRectangle(specPill, 3.0f, 0.8f);
-        g.setColour(juce::Colour(0xFF62EFC4));
-        g.setFont(juce::FontOptions(8.4f, juce::Font::bold));
-        g.drawText("8-TG  |  16-VOICE", specPill, juce::Justification::centred, false);
-
-        g.setColour(juce::Colour(0xFF8CA2AD));
-        g.setFont(juce::FontOptions(8.6f, juce::Font::bold));
-        g.drawText("FM TONE GENERATOR  |  HD63B03Y / YM3609 / YM2604 / PCM54HP",
-                   78, 39, 312, 14, juce::Justification::centredLeft, false);
-
-        auto telBay = juce::Rectangle<float>(394.0f, 16.0f, 276.0f, 44.0f);
-        g.setColour(juce::Colour(0xFF0A0F12));
-        g.fillRoundedRectangle(telBay, 5.0f);
-        g.setColour(juce::Colour(0xFF25323A));
-        g.drawRoundedRectangle(telBay, 5.0f, 0.9f);
-
-        float ledX = telBay.getX() + 12.0f, ledY = telBay.getY() + 10.0f;
-        if (snap_.midiActivity) {
-            g.setColour(juce::Colour(0xFFFFB84D).withAlpha(0.36f));
-            g.fillEllipse(ledX - 3.5f, ledY - 3.5f, 15.0f, 15.0f);
-        }
-        g.setColour(juce::Colour(0xFF15120D));
-        g.fillEllipse(ledX - 0.8f, ledY - 0.8f, 9.6f, 9.6f);
-        g.setColour(snap_.midiActivity ? juce::Colour(0xFFFFC560) : juce::Colour(0xFF2D271E));
-        g.fillEllipse(ledX, ledY, 8.0f, 8.0f);
-        if (snap_.midiActivity) {
-            g.setColour(juce::Colours::white.withAlpha(0.8f));
-            g.fillEllipse(ledX + 1.5f, ledY + 1.2f, 2.4f, 2.0f);
-        }
-        g.setColour(juce::Colour(0xFF8EA3AE));
-        g.setFont(juce::FontOptions(8.6f, juce::Font::bold));
-        g.drawText("MIDI", static_cast<int>(ledX + 12), static_cast<int>(ledY - 2), 34, 12, juce::Justification::centredLeft);
-
-        juce::String romStr = snap_.romLoaded ? juce::String(snap_.romVersion) : "NO XB224 ROM LOADED";
-        g.setColour(snap_.romLoaded ? juce::Colour(0xFF44E6B8) : juce::Colour(0xFFEB8E48));
-        g.setFont(juce::FontOptions(9.6f, juce::Font::bold));
-        g.drawText(romStr, static_cast<int>(telBay.getX() + 60), static_cast<int>(telBay.getY() + 7),
-                   static_cast<int>(telBay.getWidth() - 68), 14, juce::Justification::centredRight);
-
-        g.setColour(juce::Colour(0xFF7B909B));
-        g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
-        g.drawText("POLY " + juce::String(snap_.totalActiveVoices).paddedLeft('0', 2) + "/16",
-                   static_cast<int>(telBay.getX() + 10), static_cast<int>(telBay.getY() + 25),
-                   62, 12, juce::Justification::centredLeft);
-
-        float dotStartX = telBay.getX() + 74.0f;
-        float dotY = telBay.getY() + 28.0f;
-        for (int v = 0; v < 16; ++v) {
-            bool vOn = (v < snap_.totalActiveVoices);
-            float dx = dotStartX + static_cast<float>(v) * 11.8f;
-            if (vOn) {
-                g.setColour(juce::Colour(0xFF3EFFA4).withAlpha(0.32f));
-                g.fillEllipse(dx - 1.5f, dotY - 1.5f, 8.6f, 8.6f);
-            }
-            g.setColour(vOn ? juce::Colour(0xFF4CFFB2) : juce::Colour(0xFF172420));
-            g.fillRoundedRectangle(dx, dotY, 6.2f, 5.6f, 1.6f);
-        }
-
-        auto vuBay = juce::Rectangle<float>(682.0f, 16.0f, 260.0f, 44.0f);
-        g.setColour(juce::Colour(0xFF080D0F));
-        g.fillRoundedRectangle(vuBay, 5.0f);
-        g.setColour(juce::Colour(0xFF243138));
-        g.drawRoundedRectangle(vuBay, 5.0f, 0.9f);
-
-        g.setColour(juce::Colour(0xFF64BFFF));
-        g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
-        g.drawText("MIX I",  static_cast<int>(vuBay.getX() + 6), static_cast<int>(vuBay.getY() + 6),  34, 11, juce::Justification::centredRight);
-        g.setColour(juce::Colour(0xFFF0AA46));
-        g.drawText("MIX II", static_cast<int>(vuBay.getX() + 6), static_cast<int>(vuBay.getY() + 20), 34, 11, juce::Justification::centredRight);
-
-        auto vuL = juce::Rectangle<float>(vuBay.getX() + 46.0f, vuBay.getY() + 8.0f,  vuBay.getWidth() - 56.0f, 7.5f);
-        auto vuR = juce::Rectangle<float>(vuBay.getX() + 46.0f, vuBay.getY() + 21.5f, vuBay.getWidth() - 56.0f, 7.5f);
-        drawLedVuRow(g, vuL, snap_.peakL);
-        drawLedVuRow(g, vuR, snap_.peakR);
-
-        g.setColour(juce::Colour(0xFF5D707A));
-        g.setFont(juce::FontOptions(7.2f, juce::Font::bold));
-        g.drawText("-24", static_cast<int>(vuL.getX()),          static_cast<int>(vuBay.getBottom() - 12), 24, 10, juce::Justification::centredLeft);
-        g.drawText("-12", static_cast<int>(vuL.getX() + 64),     static_cast<int>(vuBay.getBottom() - 12), 24, 10, juce::Justification::centred);
-        g.drawText("-6",  static_cast<int>(vuL.getX() + 132),    static_cast<int>(vuBay.getBottom() - 12), 20, 10, juce::Justification::centred);
-        g.setColour(juce::Colour(0xFFD65E64));
-        g.drawText("0dB", static_cast<int>(vuL.getRight() - 24), static_cast<int>(vuBay.getBottom() - 12), 24, 10, juce::Justification::centredRight);
-
-        g.setColour(juce::Colour(0xFF2ED4A4).withAlpha(0.85f));
-        g.fillRect(44.0f, 69.0f, 690.0f, 1.6f);
-        g.setColour(juce::Colour(0xFFE89E44).withAlpha(0.85f));
-        g.fillRect(740.0f, 69.0f, 356.0f, 1.6f);
-
-        auto displayBay = juce::Rectangle<float>(44.0f, 114.0f, 1052.0f, 112.0f);
-        g.setColour(juce::Colour(0xFF040608));
-        g.fillRoundedRectangle(displayBay, 7.0f);
-        g.setColour(juce::Colour(0xFF39464E));
-        g.drawRoundedRectangle(displayBay.reduced(0.5f), 7.0f, 1.1f);
-        g.setColour(juce::Colour(0xFF141D21));
-        g.fillRoundedRectangle(displayBay.reduced(3.0f), 5.0f);
-
-        g.setColour(juce::Colour(0xFF223036));
-        g.drawVerticalLine(739, displayBay.getY() + 8.0f, displayBay.getBottom() - 8.0f);
-
-        auto drawSectionHeader = [&](const juce::String& title, float x, float y, float w, juce::Colour accent) {
-            g.setColour(accent.withAlpha(0.9f));
-            g.fillRoundedRectangle(x, y + 3.0f, 3.0f, 8.0f, 1.2f);
-            g.setColour(juce::Colour(0xFF9EB3BE));
-            g.setFont(juce::FontOptions(9.4f, juce::Font::bold));
-            g.drawText(title, static_cast<int>(x + 7), static_cast<int>(y), static_cast<int>(w - 10), 14, juce::Justification::centredLeft);
-            float textW = juce::GlyphArrangement::getStringWidth(juce::Font(juce::FontOptions(9.4f, juce::Font::bold)), title);
-            float ruleX = x + 14.0f + textW;
-            if (ruleX < x + w - 8.0f) {
-                g.setColour(juce::Colour(0xFF2E3A42));
-                g.drawHorizontalLine(static_cast<int>(y + 7.0f), ruleX, x + w);
-            }
-        };
-
-        drawSectionHeader("TONE GENERATORS 1 - 8   [LIVE MIX I/II CROSSBAR & DUAL VOICE TELEMETRY]", 44.0f, 234.0f, 690.0f, juce::Colour(0xFF38DFAF));
-        drawSectionHeader("FUNCTION / MODE SELECT", 44.0f, 334.0f, 690.0f, juce::Colour(0xFFEC844B));
-        drawSectionHeader("DATA ENTRY / KEYPAD  (Right-click to latch)", 746.0f, 234.0f, 350.0f, juce::Colour(0xFFF0A63E));
-
-        auto padWell = juce::Rectangle<float>(746.0f, 249.0f, 350.0f, 221.0f);
-        g.setColour(juce::Colour(0xFF101417).withAlpha(0.75f));
-        g.fillRoundedRectangle(padWell, 6.0f);
-        g.setColour(juce::Colour(0xFF263036));
-        g.drawRoundedRectangle(padWell, 6.0f, 0.9f);
-
-        if (kbVisible_) {
-            auto deck = juce::Rectangle<float>(44.0f, 478.0f, 1052.0f, 110.0f);
-            g.setColour(juce::Colour(0xFF0A0D10));
-            g.fillRoundedRectangle(deck, 6.0f);
-            g.setColour(juce::Colour(0xFF2C373E));
-            g.drawRoundedRectangle(deck, 6.0f, 1.0f);
-
-            g.setColour(juce::Colour(0xFF89A0AC));
-            g.setFont(juce::FontOptions(8.2f, juce::Font::bold));
-            g.drawText("PB",  52, 571, 24, 12, juce::Justification::centred);
-            g.drawText("MOD", 84, 571, 24, 12, juce::Justification::centred);
-        }
-
-        if (dragHover_) {
-            g.setColour(juce::Colour(0xFF3AE0B0).withAlpha(0.16f));
-            g.fillRoundedRectangle(face, 4.0f);
-            g.setColour(juce::Colour(0xFF4CF5C4));
-            g.drawRoundedRectangle(face.reduced(2.0f), 4.0f, 2.5f);
-        }
-    }
-
-private:
-    void drawRackScrew(juce::Graphics& g, float cx, float cy, float r) const {
-        g.setColour(juce::Colour(0xFF06080A));
-        g.fillEllipse(cx - r - 2.0f, cy - r - 2.0f, (r + 2.0f) * 2.0f, (r + 2.0f) * 2.0f);
-        g.setColour(juce::Colour(0xFF2E383E));
-        g.drawEllipse(cx - r - 1.5f, cy - r - 1.5f, (r + 1.5f) * 2.0f, (r + 1.5f) * 2.0f, 0.8f);
-
-        juce::ColourGradient head(juce::Colour(0xFF6B7780), cx - r * 0.7f, cy - r * 0.7f,
-                                  juce::Colour(0xFF20262B), cx + r * 0.8f, cy + r * 0.8f, false);
-        g.setGradientFill(head);
-        g.fillEllipse(cx - r, cy - r, r * 2.0f, r * 2.0f);
-        g.setColour(juce::Colours::white.withAlpha(0.22f));
-        g.drawEllipse(cx - r + 0.4f, cy - r + 0.4f, (r - 0.4f) * 2.0f, (r - 0.4f) * 2.0f, 0.7f);
-
-        float s = r * 0.56f;
-        g.setColour(juce::Colour(0xFF0E1215));
-        g.drawLine(cx - s, cy - s * 0.25f, cx + s, cy + s * 0.25f, 1.7f);
-        g.drawLine(cx + s * 0.25f, cy - s, cx - s * 0.25f, cy + s, 1.7f);
-    }
-
-    void drawRackEar(juce::Graphics& g, juce::Rectangle<float> ear, bool isLeft) const {
-        juce::ColourGradient earGrad(juce::Colour(0xFF20262B), ear.getX(), ear.getY(),
-                                     juce::Colour(0xFF101417), ear.getX(), ear.getBottom(), false);
-        g.setGradientFill(earGrad);
-        g.fillRoundedRectangle(ear, 3.0f);
-
-        g.setColour(juce::Colours::white.withAlpha(0.06f));
-        float sheenX = isLeft ? ear.getX() + 3.0f : ear.getRight() - 4.0f;
-        g.drawVerticalLine(static_cast<int>(sheenX), ear.getY() + 4.0f, ear.getBottom() - 4.0f);
-
-        float seamX = isLeft ? ear.getRight() - 0.5f : ear.getX() + 0.5f;
-        g.setColour(juce::Colour(0xFF06080A));
-        g.drawVerticalLine(static_cast<int>(seamX), ear.getY(), ear.getBottom());
-
-        const float slotYs[2] = { ear.getY() + 44.0f, ear.getBottom() - 44.0f };
-        for (float sy : slotYs) {
-            auto slot = juce::Rectangle<float>(ear.getCentreX() - 9.0f, sy - 6.0f, 18.0f, 12.0f);
-            g.setColour(juce::Colour(0xFF050709));
-            g.fillRoundedRectangle(slot, 6.0f);
-            g.setColour(juce::Colour(0xFF354048).withAlpha(0.6f));
-            g.drawRoundedRectangle(slot, 6.0f, 0.8f);
-            drawRackScrew(g, ear.getCentreX(), sy, 5.2f);
-        }
-
-        auto grip = juce::Rectangle<float>(ear.getCentreX() - 3.5f, ear.getCentreY() - 54.0f, 7.0f, 108.0f);
-        g.setColour(juce::Colour(0xFF0C1013));
-        g.fillRoundedRectangle(grip, 3.5f);
-        g.setColour(juce::Colour(0xFF2C353C));
-        g.drawRoundedRectangle(grip, 3.5f, 0.7f);
-    }
-
-    void drawLedVuRow(juce::Graphics& g, juce::Rectangle<float> area, float level) const {
-        constexpr int numSegs = 16;
-        float gap = 2.0f;
-        float segW = (area.getWidth() - gap * (numSegs - 1)) / static_cast<float>(numSegs);
-        float perceptual = std::clamp(std::pow(std::max(0.0f, level), 0.62f) * 1.05f, 0.0f, 1.0f);
-        int litCount = static_cast<int>(std::round(perceptual * numSegs));
-
-        for (int i = 0; i < numSegs; ++i) {
-            float sx = area.getX() + static_cast<float>(i) * (segW + gap);
-            juce::Rectangle<float> seg(sx, area.getY(), segW, area.getHeight());
-            bool isLit = (i < litCount);
-
-            juce::Colour onCol = (i >= 14) ? juce::Colour(0xFFFF5258)
-                               : (i >= 11  ? juce::Colour(0xFFF5B648)
-                                           : juce::Colour(0xFF38E4B0));
-            juce::Colour offCol = (i >= 14) ? juce::Colour(0xFF281216)
-                                : (i >= 11  ? juce::Colour(0xFF261E11)
-                                            : juce::Colour(0xFF10221C));
-
-            if (isLit) {
-                g.setColour(onCol.withAlpha(0.28f));
-                g.fillRoundedRectangle(seg.expanded(1.0f), 1.6f);
-                g.setColour(onCol);
-                g.fillRoundedRectangle(seg, 1.2f);
-            } else {
-                g.setColour(offCol);
-                g.fillRoundedRectangle(seg, 1.2f);
-            }
-        }
+        if (getWidth() < 1 || getHeight() < 1) return;
+        juce::Image frame(juce::Image::ARGB, getWidth(), getHeight(), true);
+        faceplate::FaceplateFrame::composite(frame, view_, chassis_, nullptr);
+        g.drawImageAt(frame, 0, 0);
     }
 
     OpenAMTX802Processor& processor_;
@@ -982,9 +703,9 @@ private:
     LcdComponent lcd_;
     std::array<std::unique_ptr<HardwareKeyButton>, 32> hwButtons_;
 
+    faceplate::ChassisBake chassis_;
     faceplate::FaceplateView view_{};
     OpenAMTX802Processor::UiSnapshot snap_{};
-    bool kbVisible_ = true;
     bool dragHover_ = false;
     bool blinkHigh_ = false;
 };
