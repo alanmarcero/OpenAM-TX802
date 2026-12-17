@@ -85,6 +85,7 @@ if(TX802_BUILD_PLUGIN)
         FORMATS ${TX802_FORMATS}
         PRODUCT_NAME "OpenAM-TX802"
         VST3_CATEGORIES Instrument Synth
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
     )
 
     target_sources(OpenAM_TX802 PRIVATE
