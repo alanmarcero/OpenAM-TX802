@@ -385,6 +385,69 @@ bool runVerifyUiSuite() {
             return fail("TX802 wordmark must stay red");
     }
 
+    {
+        auto dist2 = [](juce::Colour a, juce::Colour b) {
+            const int dr = static_cast<int>(a.getRed()) - static_cast<int>(b.getRed());
+            const int dg = static_cast<int>(a.getGreen()) - static_cast<int>(b.getGreen());
+            const int db = static_cast<int>(a.getBlue()) - static_cast<int>(b.getBlue());
+            return dr * dr + dg * dg + db * db;
+        };
+        auto litDotOfA = []() {
+            const auto glass = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdGlass);
+            const auto active = glass.reduced(4);
+            const float cellW = static_cast<float>(active.getWidth()) / 40.0f;
+            const float cellH = static_cast<float>(active.getHeight()) / 2.0f;
+            const float charW = cellW * 0.84f;
+            const float charH = cellH * 0.82f;
+            const float dotW = charW / 5.0f;
+            const float dotH = charH / 8.0f;
+            const float padX = (cellW - charW) * 0.5f;
+            const float padY = (cellH - charH) * 0.5f;
+            const auto glyph = tx802::HD44780::getGlyph(static_cast<uint8_t>('A'), {});
+            for (int py = 0; py < 8; ++py) {
+                const uint8_t bits = glyph[static_cast<size_t>(py)];
+                for (int px = 0; px < 5; ++px) {
+                    if (((bits >> (4 - px)) & 1) == 0) continue;
+                    const float dx = static_cast<float>(active.getX()) + padX + static_cast<float>(px) * dotW;
+                    const float dy = static_cast<float>(active.getY()) + padY + static_cast<float>(py) * dotH;
+                    const int x0 = static_cast<int>(std::floor(dx));
+                    const int y0 = static_cast<int>(std::floor(dy));
+                    const int x1 = std::max(x0 + 1, static_cast<int>(std::floor(dx + dotW)));
+                    const int y1 = std::max(y0 + 1, static_cast<int>(std::floor(dy + dotH)));
+                    return juce::Point<int>((x0 + x1) / 2, (y0 + y1) / 2);
+                }
+            }
+            return juce::Point<int>(active.getX(), active.getY());
+        };
+
+        tx802::faceplate::ChassisBake lcdBake;
+        tx802::faceplate::FaceplateView view;
+        view.romLoaded = true;
+        view.displayOn = true;
+        view.lcd.line0[0] = 'A';
+        view.tgLedOn[0] = true;
+        juce::Image litImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(litImg, view, lcdBake, nullptr);
+        const auto dot = litDotOfA();
+        const auto glass = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdGlass);
+        const auto glyphPx = litImg.getPixelAt(dot.x, dot.y);
+        const auto marginPx = litImg.getPixelAt(glass.getX() + 2, glass.getY() + 2);
+        if (glyphPx.getBrightness() >= marginPx.getBrightness())
+            return fail("lit LCD glyph must be darker than the backlight");
+        const auto led = tx802::faceplate::tgLedPx(0);
+        const auto ledPx = litImg.getPixelAt(led.getCentreX(), led.getCentreY());
+        const auto red = juce::Colour(tx802::faceplate::kLedOn);
+        const auto mint = juce::Colour(0xFF52FFA6);
+        if (dist2(ledPx, red) >= dist2(ledPx, mint))
+            return fail("TG lamp must be LN242RP red");
+
+        tx802::faceplate::FaceplateView off;
+        juce::Image offImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(offImg, off, lcdBake, nullptr);
+        if (offImg.getPixelAt(glass.getCentreX(), glass.getCentreY()).getBrightness() >= 0.2f)
+            return fail("unpowered LCD glass must stay dark");
+    }
+
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";
     return true;
 }
