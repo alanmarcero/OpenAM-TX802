@@ -2,6 +2,7 @@
 #include "../src/plugin/PluginEditor.h"
 #include "../src/plugin/faceplate/PanelGeometry.h"
 #include "../src/plugin/faceplate/PanelLabels.h"
+#include "../src/plugin/faceplate/ChassisBake.h"
 #include "../src/suite/WavDragButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -347,6 +348,19 @@ bool runVerifyUiSuite() {
     if (tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1).getY()
             <= tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdBezel).getBottom())
         return fail("TG row must sit below the LCD");
+
+    {
+        tx802::faceplate::ChassisBake bake;
+        auto first = bake.litChassis(1440, 267);
+        if (first.getWidth() != 1440 || first.isNull())
+            return fail("chassis bake size");
+        bake.litChassis(1440, 267);
+        if (bake.bakeCount() != 1)
+            return fail("chassis rebaked at the same size");
+        const auto px = first.getPixelAt(720, 20);
+        if (px.getBrightness() > 0.25f)
+            return fail("open plate should be matte black, not a gray UI panel");
+    }
 
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";
     return true;

@@ -104,6 +104,10 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/PanelLabels.h
         src/plugin/faceplate/PanelLabels.cpp
         src/plugin/faceplate/FaceplateView.h
+        src/plugin/faceplate/ChassisBake.h
+        src/plugin/faceplate/ChassisBake.cpp
+        src/plugin/faceplate/FaceplateFrame.h
+        src/plugin/faceplate/FaceplateFrame.cpp
         src/plugin/StudioShelf.h
         src/plugin/StudioShelf.cpp
     )
@@ -150,6 +154,10 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/PanelLabels.h
         src/plugin/faceplate/PanelLabels.cpp
         src/plugin/faceplate/FaceplateView.h
+        src/plugin/faceplate/ChassisBake.h
+        src/plugin/faceplate/ChassisBake.cpp
+        src/plugin/faceplate/FaceplateFrame.h
+        src/plugin/faceplate/FaceplateFrame.cpp
         src/plugin/StudioShelf.h
         src/plugin/StudioShelf.cpp
     )
