@@ -511,8 +511,10 @@ void YM2604_OPS2::updateLfo(double& phase, double& delayEnv, double& sh, uint16_
             break;
         case 4: { // Sine (256-entry linearly interpolated LUT)
             double pos = phase * 256.0;
-            int idx = static_cast<int>(pos) & 255;
-            double frac = pos - std::floor(pos);
+            int ip = static_cast<int>(pos);
+            if (static_cast<double>(ip) > pos) --ip;
+            int idx = ip & 255;
+            double frac = pos - static_cast<double>(ip);
             raw = sSin256_[idx] + (sSin256_[idx + 1] - sSin256_[idx]) * frac;
             break;
         }
@@ -726,7 +728,8 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 detuneHzInc = static_cast<double>(opP.detune) * (0.14 * 16777216.0 / NATIVE_RATE);
             }
             double x = std::clamp(opPWord * (1.0 / 4096.0) + 7.0, -4.0, 22.8);
-            int xi = static_cast<int>(std::floor(x));
+            int xi = static_cast<int>(x);
+            if (static_cast<double>(xi) > x) --xi;
             double xf = (x - static_cast<double>(xi)) * 4096.0;
             int idx = static_cast<int>(xf);
             double frac = xf - static_cast<double>(idx);
@@ -1014,10 +1017,10 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
     double l = (mid + side) * static_cast<double>(masterGain_) * 1.15;
     double r = (mid - side) * static_cast<double>(masterGain_) * 1.15;
 
-    // Gentle analog op-amp headroom protection (transparent up to ~0.92, soft knee above)
+    // Gentle analog op-amp headroom protection (transparent up to ~0.92, C^1 soft knee above: 0.08 * 12.5 = 1.0)
     auto softClip = [](double x) -> float {
-        if (x > 0.92) return static_cast<float>(0.92 + 0.08 * std::tanh((x - 0.92) * 8.0));
-        if (x < -0.92) return static_cast<float>(-0.92 + 0.08 * std::tanh((x + 0.92) * 8.0));
+        if (x > 0.92) return static_cast<float>(0.92 + 0.08 * std::tanh((x - 0.92) * 12.5));
+        if (x < -0.92) return static_cast<float>(-0.92 + 0.08 * std::tanh((x + 0.92) * 12.5));
         return static_cast<float>(x);
     };
 

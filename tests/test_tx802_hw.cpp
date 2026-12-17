@@ -481,6 +481,37 @@ int main(int argc, char** argv) {
             return 20;
         }
         std::cout << "  PASS (LFO $30=0x1680=" << lfoHz << " Hz, portaGliss diff=" << maxGdiff << ")\n";
+
+        // Soft-clip knee at 0.92 must be C^1 continuous (slope 1.0 across knee, bounded < 1.0)
+        auto peakForGain = [&](float mg) {
+            s.reset(); s.setHostSampleRate(48000.0); s.setMixLatch1(0xFE); s.setMixLatch2(0xFE);
+            s.setMasterGain(mg);
+            sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+            sc(0x00); sd(63); sd(63); sd(63); sd(63); sc(0x04); sd(0); sd(0); sd(0); sd(63);
+            sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
+            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+            sc(0x72); sd(0); sc(0x74); sd(0x96); sd(0x20); sc(0x73); sd(0x96); sd(0x20);
+            sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+            sc(0x81); sd(0x41);
+            std::vector<float> cL(2048), cR(2048);
+            s.renderBlock(cL.data(), cR.data(), 2048);
+            float pk = 0.0f;
+            for (int i = 512; i < 2048; ++i) pk = std::max(pk, std::abs(cL[size_t(i)]));
+            return pk;
+        };
+        const float pRef = peakForGain(1.0f);
+        const float gAt090 = 0.90f / std::max(1e-6f, pRef);
+        const float p090 = peakForGain(gAt090);
+        const float p094 = peakForGain(gAt090 * (0.94f / 0.90f));
+        const float p400 = peakForGain(gAt090 * (4.00f / 0.90f));
+        const float slope = (p094 - p090) / 0.04f;
+        // Post-clip 4th-order Butterworth reconstruction LPF adds ~5% Gibbs overshoot on heavily flattened peaks.
+        if (!(p090 > 0.89f && p090 < 0.91f && slope > 0.95f && p400 < 1.15f)) {
+            std::cerr << "  FAIL: softClip knee not C^1 (p090=" << p090 << " p094=" << p094
+                      << " slope=" << slope << " p400=" << p400 << ")\n";
+            return 21;
+        }
+        std::cout << "  PASS (softClip C^1 knee slope=" << slope << " p090=" << p090 << " p094=" << p094 << " p400=" << p400 << ")\n";
     }
 
     std::cout << "\nALL 6 HARDWARE VERIFICATION SUITES PASSED!\n";
