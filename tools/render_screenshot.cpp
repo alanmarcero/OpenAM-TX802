@@ -1,5 +1,7 @@
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/plugin/PluginEditor.h"
+#include "../src/plugin/faceplate/PanelGeometry.h"
+#include "../src/plugin/faceplate/PanelLabels.h"
 #include "../src/suite/WavDragButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -316,6 +318,20 @@ bool runVerifyUiSuite() {
         txEd->setOverlayMode(3); // Interactive 6-Op FM Editor
         txEd->setOverlayMode(0);
     }
+
+    if (tx802::faceplate::validateLayout().isNotEmpty())
+        return fail(tx802::faceplate::validateLayout().toRawUTF8());
+    if (tx802::faceplate::validateLabels().isNotEmpty())
+        return fail(tx802::faceplate::validateLabels().toRawUTF8());
+    if (tx802::faceplate::material(tx802::faceplate::MaterialId::ChassisPaint).roughness != 0.62f)
+        return fail("chassis roughness");
+    if (tx802::faceplate::kLedOn != 0xFFE23A2Eu)
+        return fail("LED must be LN242RP red");
+    if (tx802::faceplate::primary(tx802::PanelKey::Store) != "STORE/COMPARE")
+        return fail("STORE/COMPARE key top");
+    if (tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1).getY()
+            <= tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdBezel).getBottom())
+        return fail("TG row must sit below the LCD");
 
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";
     return true;
