@@ -426,6 +426,61 @@ int main(int argc, char** argv) {
             return 18;
         }
         std::cout << "  PASS (fastDamp ramp active & 23.2 kHz foldback=" << alDb << " dB)\n";
+
+        // Regression: LFO speed $30 = 0x1680 (LFS=70 -> ~16.86 Hz) & portamento glissando ($4D)
+        s.reset();
+        s.setHostSampleRate(YM2604_OPS2::NATIVE_RATE);
+        s.setMixLatch1(0xFE); s.setMixLatch2(0xFE);
+        sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+        sc(0x00); sd(63); sd(63); sd(63); sd(63);
+        sc(0x04); sd(0); sd(0); sd(0); sd(63);
+        sc(0x08); sd(0x00); sd(0x00); sc(0x0B); sd(0x40 | (7 << 3));
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x4F); sd(0); sc(0x3A); sd(0); sd(0);
+        sc(0x30); sd(0x16); sd(0x80); sc(0x32); sd(0x26); sd(0x00); sc(0x40); sd(3); sc(0x41); sd(255);
+        sc(0x72); sd(0); sc(0x73); sd(0xA6); sd(0x20); sc(0x74); sd(0xA6); sd(0x20);
+        sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+        sc(0x81); sd(0x41);
+        const int nSec = static_cast<int>(YM2604_OPS2::NATIVE_RATE);
+        std::vector<float> lL(nSec), lR(nSec);
+        s.renderBlock(lL.data(), lR.data(), nSec);
+        int transitions = 0; bool prevHi = false;
+        float maxPk = 0.0f;
+        for (float v : lL) maxPk = std::max(maxPk, std::abs(v));
+        for (int i = 0; i + 256 <= nSec; i += 256) {
+            float pk = 0.0f; for (int k = 0; k < 256; ++k) pk = std::max(pk, std::abs(lL[size_t(i + k)]));
+            bool hi = pk > maxPk * 0.5f;
+            if (i > 0 && hi != prevHi) ++transitions;
+            prevHi = hi;
+        }
+        const double lfoHz = transitions * 0.5;
+        if (lfoHz < 14.0 || lfoHz > 20.0) {
+            std::cerr << "  FAIL: LFO speed $30=0x1680 measured " << lfoHz << " Hz (expected ~16.9 Hz)\n";
+            return 19;
+        }
+        auto renderGlide = [&](uint8_t gliss) {
+            s.reset(); s.setHostSampleRate(48000.0); s.setMixLatch1(0xFE); s.setMixLatch2(0xFE);
+            sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+            sc(0x00); sd(63); sd(63); sd(63); sd(63); sc(0x04); sd(0); sd(0); sd(0); sd(63);
+            sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
+            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+            sc(0x4F); sd(0); sc(0x3A); sd(0); sd(0); sc(0x47); sd(80); sc(0x4D); sd(gliss);
+            sc(0x72); sd(0); sc(0x74); sd(0x96); sd(0x20); sc(0x73); sd(0xA6); sd(0x20);
+            sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+            sc(0x81); sd(0x41);
+            std::vector<float> gL(12000), gR(12000);
+            s.renderBlock(gL.data(), gR.data(), 12000);
+            return gL;
+        };
+        auto gSmooth = renderGlide(0);
+        auto gGliss = renderGlide(1);
+        float maxGdiff = 0.0f;
+        for (size_t i = 0; i < gSmooth.size(); ++i) maxGdiff = std::max(maxGdiff, std::abs(gSmooth[i] - gGliss[i]));
+        if (maxGdiff < 0.02f) {
+            std::cerr << "  FAIL: portamento glissando $4D had no effect (maxDiff=" << maxGdiff << ")\n";
+            return 20;
+        }
+        std::cout << "  PASS (LFO $30=0x1680=" << lfoHz << " Hz, portaGliss diff=" << maxGdiff << ")\n";
     }
 
     std::cout << "\nALL 6 HARDWARE VERIFICATION SUITES PASSED!\n";
