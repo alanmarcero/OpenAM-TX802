@@ -291,6 +291,8 @@ private:
     bool testChordActive_ = false;
     static constexpr std::array<uint8_t, 4> kTestChordNotes = {60, 64, 67, 71};
     std::array<bool, 128> activeMidiNotes_{};
+    std::array<uint64_t, 16> activeNotesChLo_{};
+    std::array<uint64_t, 16> activeNotesChHi_{};
     std::vector<float> monoScratchR_;
 
     // DAW playhead MIDI clock bridge (24 PPQN)
