@@ -35,7 +35,7 @@ public:
 
     void reset();
     uint32_t step();                    // Execute 1 instruction, return E-clock cycles elapsed
-    void runCycles(uint64_t cycles);    // Run for at least `cycles` E-clock cycles
+    uint64_t runCycles(uint64_t cycles); // Run for at least `cycles` E-clock cycles; returns actual executed
 
     // Inject incoming MIDI byte into SCI RDR ($12) and raise RDRF
     bool receiveSciByte(uint8_t byte);
