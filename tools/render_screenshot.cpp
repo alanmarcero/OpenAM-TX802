@@ -3,6 +3,7 @@
 #include "../src/plugin/faceplate/PanelGeometry.h"
 #include "../src/plugin/faceplate/PanelLabels.h"
 #include "../src/plugin/faceplate/ChassisBake.h"
+#include "../src/plugin/faceplate/FaceplateFrame.h"
 #include "../src/suite/WavDragButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
@@ -360,6 +361,28 @@ bool runVerifyUiSuite() {
         const auto px = first.getPixelAt(720, 20);
         if (px.getBrightness() > 0.25f)
             return fail("open plate should be matte black, not a gray UI panel");
+    }
+
+    {
+        tx802::faceplate::ChassisBake caps;
+        tx802::faceplate::FaceplateView upView;
+        juce::Image upImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(upImg, upView, caps, nullptr);
+        const auto store = tx802::faceplate::panelKeyPx(tx802::PanelKey::Store);
+        const auto up = upImg.getPixelAt(store.getCentreX(), store.getCentreY());
+
+        tx802::faceplate::FaceplateView downView;
+        downView.keyDown[static_cast<size_t>(tx802::PanelKey::Store)] = true;
+        juce::Image downImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(downImg, downView, caps, nullptr);
+        const auto down = downImg.getPixelAt(store.getCentreX(), store.getCentreY());
+        if (down.getBrightness() + 0.02f >= up.getBrightness())
+            return fail("a held STORE/COMPARE cap must sit darker in the well");
+
+        const auto model = tx802::faceplate::silkPx(tx802::faceplate::SilkId::Model);
+        const auto word = upImg.getPixelAt(model.getCentreX(), model.getCentreY());
+        if (word.getRed() <= word.getGreen() + 40)
+            return fail("TX802 wordmark must stay red");
     }
 
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";

@@ -10,19 +10,6 @@ namespace tx802 {
 
 namespace {
 
-juce::String formatVoiceCode(uint8_t voiceNum) {
-    if (voiceNum < 64)   return "I" + juce::String(voiceNum + 1).paddedLeft('0', 2);
-    if (voiceNum < 128)  return "C" + juce::String(voiceNum - 63).paddedLeft('0', 2);
-    if (voiceNum < 192)  return "A" + juce::String(voiceNum - 127).paddedLeft('0', 2);
-    return "B" + juce::String(voiceNum - 191).paddedLeft('0', 2);
-}
-
-juce::String formatRxCh(uint8_t rxCh) {
-    if (rxCh < 16)  return "CH" + juce::String(rxCh + 1);
-    if (rxCh == 16) return "OMNI";
-    return "OFF";
-}
-
 int qwertyKeyToMidiNote(int keyCode) {
     switch (keyCode) {
         case 'Z': case 'z': return 60; // C3
@@ -408,10 +395,12 @@ void HardwareKeyButton::setTgTelemetry(int tgIndex, const OpenAMTX802Processor::
 void HardwareKeyButton::mouseDown(const juce::MouseEvent& e) {
     if (e.mods.isRightButtonDown()) {
         if (onToggleLatch) onToggleLatch(key_);
+        if (auto* p = getParentComponent()) p->repaint();
         return;
     }
     pressed_ = true;
     repaint();
+    if (auto* p = getParentComponent()) p->repaint();
     if (onPressChanged) onPressChanged(key_, true);
 }
 
@@ -420,143 +409,12 @@ void HardwareKeyButton::mouseUp(const juce::MouseEvent& e) {
     if (pressed_) {
         pressed_ = false;
         repaint();
+        if (auto* p = getParentComponent()) p->repaint();
         if (onPressChanged) onPressChanged(key_, false);
     }
 }
 
-void HardwareKeyButton::paint(juce::Graphics& g) {
-    auto well = getLocalBounds().toFloat().reduced(0.5f);
-    bool down = pressed_ || latched_;
-
-    g.setColour(juce::Colour(0xFF070A0C));
-    g.fillRoundedRectangle(well, 5.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.06f));
-    g.drawHorizontalLine(static_cast<int>(well.getBottom() - 0.5f), well.getX() + 4.0f, well.getRight() - 4.0f);
-
-    auto b = well.reduced(1.6f);
-    if (down) b.translate(0.0f, 1.0f);
-
-    juce::Colour topCol = down ? baseCol_.brighter(0.18f) : (hovered_ ? baseCol_.brighter(0.12f) : baseCol_.brighter(0.06f));
-    juce::Colour botCol = down ? baseCol_.darker(0.08f)   : baseCol_.darker(0.22f);
-    juce::ColourGradient grad(topCol, b.getX(), b.getY(), botCol, b.getX(), b.getBottom(), false);
-    g.setGradientFill(grad);
-    g.fillRoundedRectangle(b, 4.0f);
-
-    g.setColour(juce::Colours::white.withAlpha(down ? 0.05f : (hovered_ ? 0.16f : 0.10f)));
-    g.drawHorizontalLine(static_cast<int>(b.getY() + 1.0f), b.getX() + 4.0f, b.getRight() - 4.0f);
-
-    if (activeGlow_ || latched_) {
-        juce::Colour glowCol = latched_ ? juce::Colour(0xFFFFB84D) : accentCol_;
-        juce::ColourGradient spill(glowCol.withAlpha(0.20f), b.getX(), b.getY(),
-                                   juce::Colours::transparentBlack, b.getX(), b.getY() + b.getHeight() * 0.55f, false);
-        g.setGradientFill(spill);
-        g.fillRoundedRectangle(b, 4.0f);
-    }
-
-    juce::Colour border = latched_ ? juce::Colour(0xFFFFBC52)
-                                   : (activeGlow_ ? accentCol_.withAlpha(0.95f)
-                                                  : (hovered_ ? juce::Colour(0xFF4D5D66) : juce::Colour(0xFF2D383E)));
-    g.setColour(border);
-    g.drawRoundedRectangle(b, 4.0f, (latched_ || activeGlow_) ? 1.35f : 0.85f);
-
-    auto stripe = juce::Rectangle<float>(b.getX() + 5.0f, b.getY() + 3.5f, b.getWidth() - 10.0f, 3.0f);
-    if (activeGlow_ || down) {
-        g.setColour(accentCol_.withAlpha(0.32f));
-        g.fillRoundedRectangle(stripe.expanded(1.5f, 1.2f), 2.5f);
-    }
-    g.setColour(accentCol_.withAlpha(down || activeGlow_ ? 1.0f : 0.72f));
-    g.fillRoundedRectangle(stripe, 1.5f);
-
-    if (isTgStrip_) {
-        auto content = b.reduced(5.0f, 8.0f);
-        auto topRow = content.removeFromTop(14.5f);
-
-        g.setColour(activeGlow_ ? juce::Colour(0xFF68FAD0) : juce::Colour(0xFFEAF3F5));
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText("TG" + juce::String(tgIndex_ + 1), topRow.removeFromLeft(28.0f), juce::Justification::centredLeft, false);
-
-        for (int v = 0; v < 2; ++v) {
-            bool vLit = (tgInfo_.activeVoices > v) || (v == 0 && tgInfo_.led);
-            float lx = topRow.getRight() - 16.0f + static_cast<float>(v) * 8.5f;
-            float ly = topRow.getCentreY() - 3.0f;
-            if (vLit) {
-                g.setColour(juce::Colour(0xFF40FF98).withAlpha(0.34f));
-                g.fillEllipse(lx - 2.0f, ly - 2.0f, 10.0f, 10.0f);
-            }
-            g.setColour(juce::Colour(0xFF0A120E));
-            g.fillEllipse(lx - 0.6f, ly - 0.6f, 7.2f, 7.2f);
-            g.setColour(vLit ? juce::Colour(0xFF52FFA6) : juce::Colour(0xFF192822));
-            g.fillEllipse(lx, ly, 6.0f, 6.0f);
-            if (vLit) {
-                g.setColour(juce::Colours::white.withAlpha(0.75f));
-                g.fillEllipse(lx + 1.2f, ly + 1.0f, 2.0f, 1.8f);
-            }
-        }
-
-        bool isLinked = (tgInfo_.groupMaster != tgIndex_);
-        juce::String vCode = isLinked
-            ? ("<- TG" + juce::String(tgInfo_.groupMaster + 1))
-            : formatVoiceCode(tgInfo_.voiceNum);
-
-        auto midRow = content.removeFromTop(15.0f);
-        g.setColour(isLinked ? juce::Colour(0xFF84A6B2) : juce::Colour(0xFFE6F2F4));
-        g.setFont(juce::FontOptions(10.0f, isLinked ? juce::Font::plain : juce::Font::bold));
-        g.drawText(vCode, midRow, juce::Justification::centredLeft, false);
-
-        auto botRow = content.removeFromTop(14.0f);
-        g.setColour(juce::Colour(0xFF839BA4));
-        g.setFont(juce::FontOptions(8.2f, juce::Font::bold));
-        g.drawText(formatRxCh(tgInfo_.rxCh), botRow.removeFromLeft(30.0f), juce::Justification::centredLeft, false);
-
-        juce::String mixStr = (toMixI_ && toMixII_) ? "I+II" : (toMixI_ ? "I(L)" : (toMixII_ ? "II(R)" : "OFF"));
-        juce::Colour mixCol = (toMixI_ && toMixII_) ? juce::Colour(0xFF42E0B0)
-                            : (toMixI_ ? juce::Colour(0xFF66C2FF)
-                            : (toMixII_ ? juce::Colour(0xFFF0AA46) : juce::Colour(0xFF566268)));
-        auto pill = botRow.removeFromRight(28.0f).reduced(0.0f, 0.8f);
-        g.setColour(mixCol.withAlpha(0.14f));
-        g.fillRoundedRectangle(pill, 2.0f);
-        g.setColour(mixCol.withAlpha(0.55f));
-        g.drawRoundedRectangle(pill, 2.0f, 0.65f);
-        g.setColour(mixCol);
-        g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
-        g.drawText(mixStr, pill, juce::Justification::centred, false);
-
-        auto mRect = juce::Rectangle<float>(b.getX() + 5.0f, b.getBottom() - 6.5f, b.getWidth() - 10.0f, 3.0f);
-        constexpr int segs = 8;
-        float gap = 1.4f;
-        float segW = (mRect.getWidth() - gap * (segs - 1)) / static_cast<float>(segs);
-        float fillFrac = std::min(1.0f, tgInfo_.peak * 2.1f);
-        int litSegs = static_cast<int>(std::ceil(fillFrac * segs));
-        for (int s = 0; s < segs; ++s) {
-            float sx = mRect.getX() + static_cast<float>(s) * (segW + gap);
-            juce::Colour c = (s >= 7) ? juce::Colour(0xFFFF5E5E)
-                           : (s >= 5 ? juce::Colour(0xFFF2B24C) : juce::Colour(0xFF3BE0AE));
-            g.setColour(s < litSegs ? c : juce::Colour(0xFF0E1518));
-            g.fillRoundedRectangle(sx, mRect.getY(), segW, mRect.getHeight(), 0.8f);
-        }
-        return;
-    }
-
-    auto textArea = b.reduced(3.0f, 7.5f);
-    g.setColour(activeGlow_ ? juce::Colour(0xFFFFFFFF) : juce::Colour(0xFFEAF2F4));
-    if (subLabel_.isNotEmpty()) {
-        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-        g.drawText(label_, textArea.removeFromTop(textArea.getHeight() * 0.56f), juce::Justification::centred, false);
-        g.setColour(activeGlow_ ? accentCol_.brighter(0.35f) : juce::Colour(0xFF93AAB4));
-        g.setFont(juce::FontOptions(8.6f, juce::Font::bold));
-        g.drawText(subLabel_, textArea, juce::Justification::centred, false);
-    } else {
-        g.setFont(juce::FontOptions(13.0f, juce::Font::bold));
-        g.drawText(label_, textArea, juce::Justification::centred, false);
-    }
-
-    if (latched_) {
-        g.setColour(juce::Colour(0xFFFFBC52).withAlpha(0.35f));
-        g.fillEllipse(b.getRight() - 11.5f, b.getY() + 7.5f, 8.0f, 8.0f);
-        g.setColour(juce::Colour(0xFFFFC866));
-        g.fillEllipse(b.getRight() - 9.8f, b.getY() + 9.2f, 4.6f, 4.6f);
-    }
-}
+void HardwareKeyButton::paint(juce::Graphics&) {}
 
 // ============================================================================
 // FaceplateComponent (Exact 1140x608 / 1140x476 Dec 15 Hardware Rackmount Panel)
@@ -575,47 +433,47 @@ public:
         lcd_.setTooltip("Live 2x40 HD44780 LCD driven by TX802 XB224 ROM. Scroll mouse wheel for +1/-1.");
         addAndMakeVisible(lcd_);
 
-        struct KeyDef { PanelKey k; const char* lbl; const char* sub; uint32_t base; uint32_t acc; const char* tip; };
+        struct KeyDef { PanelKey k; const char* lbl; const char* sub; const char* tip; };
         const KeyDef defs[32] = {
-            {PanelKey::Key0, "0", "", 0xFF20262A, 0xFF6B808C, "Keypad 0 (Right-click to latch)"},
-            {PanelKey::Key1, "1", "", 0xFF20262A, 0xFF6B808C, "Keypad 1 / Op 1 (Hold ENTER + 1 in Voice Edit 1 to toggle Op 1)"},
-            {PanelKey::Key2, "2", "", 0xFF20262A, 0xFF6B808C, "Keypad 2 / Op 2"},
-            {PanelKey::Key3, "3", "", 0xFF20262A, 0xFF6B808C, "Keypad 3 / Op 3"},
-            {PanelKey::Key4, "4", "", 0xFF20262A, 0xFF6B808C, "Keypad 4 / Op 4"},
-            {PanelKey::Key5, "5", "", 0xFF20262A, 0xFF6B808C, "Keypad 5 / Op 5"},
-            {PanelKey::Key6, "6", "", 0xFF20262A, 0xFF6B808C, "Keypad 6 / Op 6"},
-            {PanelKey::Key7, "7", "", 0xFF20262A, 0xFF6B808C, "Keypad 7"},
-            {PanelKey::Key8, "8", "", 0xFF20262A, 0xFF6B808C, "Keypad 8 (Hold 8+9 on boot for Service Diagnostics)"},
-            {PanelKey::Key9, "9", "", 0xFF20262A, 0xFF6B808C, "Keypad 9 (Hold 8+9 on boot for Service Diagnostics)"},
-            {PanelKey::CursorLeft,  "<", "CUR",    0xFF202A30, 0xFF4CB6C8, "Cursor Left (Left Arrow key)"},
-            {PanelKey::CursorRight, ">", "CUR",    0xFF202A30, 0xFF4CB6C8, "Cursor Right (Right Arrow key)"},
-            {PanelKey::Enter,  "ENTER", "OK",      0xFF2A3033, 0xFFF0A63E, "ENTER (Right-click to latch for operator toggle / diagnostic actions)"},
-            {PanelKey::NoDec,  "-1", "NO/OFF",     0xFF222A2F, 0xFF4CB6C8, "Decrement / NO / OFF (Down Arrow or '-')"},
-            {PanelKey::YesInc, "+1", "YES/ON",     0xFF222A2F, 0xFF4CB6C8, "Increment / YES / ON (Up Arrow or '+')"},
-            {PanelKey::Minus,  "-", "SIGN",        0xFF22292D, 0xFF8A9DA8, "Negative Sign"},
+            {PanelKey::Key0, "0", "", "Keypad 0 (Right-click to latch)"},
+            {PanelKey::Key1, "1", "", "Keypad 1 / Op 1 (Hold ENTER + 1 in Voice Edit 1 to toggle Op 1)"},
+            {PanelKey::Key2, "2", "", "Keypad 2 / Op 2"},
+            {PanelKey::Key3, "3", "", "Keypad 3 / Op 3"},
+            {PanelKey::Key4, "4", "", "Keypad 4 / Op 4"},
+            {PanelKey::Key5, "5", "", "Keypad 5 / Op 5"},
+            {PanelKey::Key6, "6", "", "Keypad 6 / Op 6"},
+            {PanelKey::Key7, "7", "", "Keypad 7"},
+            {PanelKey::Key8, "8", "", "Keypad 8 (Hold 8+9 on boot for Service Diagnostics)"},
+            {PanelKey::Key9, "9", "", "Keypad 9 (Hold 8+9 on boot for Service Diagnostics)"},
+            {PanelKey::CursorLeft,  "<", "CUR", "Cursor Left (Left Arrow key)"},
+            {PanelKey::CursorRight, ">", "CUR", "Cursor Right (Right Arrow key)"},
+            {PanelKey::Enter,  "ENTER", "OK", "ENTER (Right-click to latch for operator toggle / diagnostic actions)"},
+            {PanelKey::NoDec,  "-1", "NO/OFF", "Decrement / NO / OFF (Down Arrow or '-')"},
+            {PanelKey::YesInc, "+1", "YES/ON", "Increment / YES / ON (Up Arrow or '+')"},
+            {PanelKey::Minus,  "-", "SIGN", "Negative Sign"},
 
-            {PanelKey::PerfSelect,  "PERF",   "SELECT", 0xFF1A2A27, 0xFF34DFAC, "Performance Select mode (Play mode)"},
-            {PanelKey::VoiceSelect, "VOICE",  "SELECT", 0xFF1A2A27, 0xFF34DFAC, "Voice Select mode (Assign voices per TG)"},
-            {PanelKey::SystemSetup, "SYSTEM", "SETUP",  0xFF212635, 0xFF7D95F0, "System Setup (MIDI, Master Tune, Memory Protect, Microtuning)"},
-            {PanelKey::Utility,     "UTILITY","",       0xFF212635, 0xFF7D95F0, "Utility (Init Performance/Voice, Copy Operator, Bulk Transmit)"},
-            {PanelKey::PerfEdit,    "PERF",   "EDIT",   0xFF2F231E, 0xFFEC844B, "Performance Edit (1:RxCh 2:Out 3:Vol 4:Det 5:Lim 6:Shf 7:Microtune)"},
-            {PanelKey::VoiceEdit1,  "VOICE",  "EDIT 1", 0xFF2F231E, 0xFFEC844B, "Voice Edit 1 (1:Osc 2:EG 3:KLS 4:Sns 5:Alg 6:LFO 7:PEG)"},
-            {PanelKey::VoiceEdit2,  "VOICE",  "EDIT 2", 0xFF2F231E, 0xFFEC844B, "Voice Edit 2 (1:Poly/Mono 2:PB 3:Porta 4:MW 5:FC 6:BC 7:AT)"},
-            {PanelKey::Store,       "STORE",  "MEM",    0xFF361E24, 0xFFF05468, "Store edited Performance or Voice into 24 KB battery-backed SRAM"},
+            {PanelKey::PerfSelect,  "PERF",   "SELECT", "Performance Select mode (Play mode)"},
+            {PanelKey::VoiceSelect, "VOICE",  "SELECT", "Voice Select mode (Assign voices per TG)"},
+            {PanelKey::SystemSetup, "SYSTEM", "SETUP", "System Setup (MIDI, Master Tune, Memory Protect, Microtuning)"},
+            {PanelKey::Utility,     "UTILITY","", "Utility (Init Performance/Voice, Copy Operator, Bulk Transmit)"},
+            {PanelKey::PerfEdit,    "PERF",   "EDIT", "Performance Edit (1:RxCh 2:Out 3:Vol 4:Det 5:Lim 6:Shf 7:Microtune)"},
+            {PanelKey::VoiceEdit1,  "VOICE",  "EDIT 1", "Voice Edit 1 (1:Osc 2:EG 3:KLS 4:Sns 5:Alg 6:LFO 7:PEG)"},
+            {PanelKey::VoiceEdit2,  "VOICE",  "EDIT 2", "Voice Edit 2 (1:Poly/Mono 2:PB 3:Porta 4:MW 5:FC 6:BC 7:AT)"},
+            {PanelKey::Store,       "STORE",  "MEM", "Store edited Performance or Voice into 24 KB battery-backed SRAM"},
 
-            {PanelKey::TG1, "1", "TG 1", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 1 (Voices 1-2)"},
-            {PanelKey::TG2, "2", "TG 2", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 2 (Voices 3-4)"},
-            {PanelKey::TG3, "3", "TG 3", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 3 (Voices 5-6)"},
-            {PanelKey::TG4, "4", "TG 4", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 4 (Voices 7-8)"},
-            {PanelKey::TG5, "5", "TG 5", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 5 (Voices 9-10)"},
-            {PanelKey::TG6, "6", "TG 6", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 6 (Voices 11-12)"},
-            {PanelKey::TG7, "7", "TG 7", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 7 (Voices 13-14)"},
-            {PanelKey::TG8, "8", "TG 8", 0xFF1A2125, 0xFF34DFAC, "Tone Generator 8 (Voices 15-16)"},
+            {PanelKey::TG1, "1", "TG 1", "Tone Generator 1 (Voices 1-2)"},
+            {PanelKey::TG2, "2", "TG 2", "Tone Generator 2 (Voices 3-4)"},
+            {PanelKey::TG3, "3", "TG 3", "Tone Generator 3 (Voices 5-6)"},
+            {PanelKey::TG4, "4", "TG 4", "Tone Generator 4 (Voices 7-8)"},
+            {PanelKey::TG5, "5", "TG 5", "Tone Generator 5 (Voices 9-10)"},
+            {PanelKey::TG6, "6", "TG 6", "Tone Generator 6 (Voices 11-12)"},
+            {PanelKey::TG7, "7", "TG 7", "Tone Generator 7 (Voices 13-14)"},
+            {PanelKey::TG8, "8", "TG 8", "Tone Generator 8 (Voices 15-16)"},
         };
 
         for (const auto& d : defs) {
             size_t idx = static_cast<size_t>(d.k);
-            auto btn = std::make_unique<HardwareKeyButton>(d.k, d.lbl, d.sub, juce::Colour(d.base), juce::Colour(d.acc));
+            auto btn = std::make_unique<HardwareKeyButton>(d.k, d.lbl, d.sub, juce::Colour(0xFF141414), juce::Colour(0xFF141414));
             btn->setTooltip(d.tip);
             btn->onPressChanged = [this](PanelKey k, bool down) { processor_.setPanelKey(k, down); };
             btn->onToggleLatch = [this](PanelKey k) { processor_.toggleLatchKey(k); owner_.refreshFromProcessor(); };
@@ -692,6 +550,12 @@ public:
 
     void paint(juce::Graphics& g) override {
         if (getWidth() < 1 || getHeight() < 1) return;
+        for (int i = 0; i < 32; ++i) {
+            const auto& btn = hwButtons_[static_cast<size_t>(i)];
+            if (!btn) continue;
+            view_.keyDown[static_cast<size_t>(i)] = btn->isDown();
+            view_.keyHover[static_cast<size_t>(i)] = btn->isHovered();
+        }
         juce::Image frame(juce::Image::ARGB, getWidth(), getHeight(), true);
         faceplate::FaceplateFrame::composite(frame, view_, chassis_, nullptr);
         g.drawImageAt(frame, 0, 0);

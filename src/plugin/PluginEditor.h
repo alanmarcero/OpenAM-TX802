@@ -61,8 +61,16 @@ public:
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
-    void mouseEnter(const juce::MouseEvent&) override { hovered_ = true; repaint(); }
-    void mouseExit(const juce::MouseEvent&) override { hovered_ = false; repaint(); }
+    void mouseEnter(const juce::MouseEvent&) override {
+        hovered_ = true;
+        repaint();
+        if (auto* p = getParentComponent()) p->repaint();
+    }
+    void mouseExit(const juce::MouseEvent&) override {
+        hovered_ = false;
+        repaint();
+        if (auto* p = getParentComponent()) p->repaint();
+    }
     bool isDown() const { return pressed_ || latched_; }
     bool isHovered() const { return hovered_; }
 
