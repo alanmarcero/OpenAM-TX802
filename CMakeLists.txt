@@ -99,6 +99,10 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/MiniKeyboard.cpp
         src/plugin/PluginEditor.h
         src/plugin/PluginEditor.cpp
+        src/plugin/faceplate/PanelGeometry.h
+        src/plugin/faceplate/PanelGeometry.cpp
+        src/plugin/faceplate/PanelLabels.h
+        src/plugin/faceplate/PanelLabels.cpp
     )
 
     target_compile_definitions(OpenAM_TX802 PUBLIC
@@ -138,6 +142,10 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/MiniKeyboard.cpp
         src/plugin/PluginEditor.h
         src/plugin/PluginEditor.cpp
+        src/plugin/faceplate/PanelGeometry.h
+        src/plugin/faceplate/PanelGeometry.cpp
+        src/plugin/faceplate/PanelLabels.h
+        src/plugin/faceplate/PanelLabels.cpp
     )
     target_compile_definitions(render_screenshot PRIVATE
         JUCE_WEB_BROWSER=0
