@@ -142,11 +142,23 @@ private:
 
     static int32_t lookupSinExp(uint32_t phase10, int32_t atten12);
     static void initTables();
+    void updateReconFilterCoeffs();
 
-    // Hardware lookup tables (256-entry Yamaha quarter-wave logsin & exp)
+    struct Biquad {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        float z1L = 0.0f, z2L = 0.0f, z1R = 0.0f, z2R = 0.0f;
+        void reset() { z1L = z2L = z1R = z2R = 0.0f; }
+    };
+
+    // Hardware lookup tables (256-entry Yamaha quarter-wave logsin & exp + fast rate/exp2 LUTs)
     static std::array<uint16_t, 256> sLogSin_;
     static std::array<uint16_t, 256> sExpTable_;
-    static bool sTablesReady_;
+    static std::array<double, 4097> sExp2Frac_;
+    static std::array<double, 28> sPow2Shift_;
+    static std::array<double, 64> sEgRateLut_;
+    static std::array<double, 256> sPortaRateLut_;
+    static std::array<double, 256> sPegRateLut_;
+    static std::array<double, 257> sSin256_;
 
     // Sub-CPU protocol state machine
     uint8_t curCmd_ = 0;
@@ -171,10 +183,11 @@ private:
     float histL_[4]{};
     float histR_[4]{};
     float tgHist_[NUM_TGS][4]{};
-    // Subtle post-DAC analog reconstruction filter + DC blocker
+    // Subtle post-DAC analog reconstruction filter (4-pole Butterworth) + DC blocker
     float dcPrevInL_ = 0.0f, dcPrevOutL_ = 0.0f;
     float dcPrevInR_ = 0.0f, dcPrevOutR_ = 0.0f;
-    float lpfL_ = 0.0f, lpfR_ = 0.0f;
+    Biquad recon1_{};
+    Biquad recon2_{};
 
     bool authenticDac16_ = true;
     float stereoWidth_ = 1.0f;

@@ -356,6 +356,7 @@ void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
         board_.synth().setHostSampleRate(currentSampleRate_);
+        board_.synth().panicAllVoices();
     }
 
     const auto mode = static_cast<suite::SafetyLimiter::Mode>(std::clamp(extSettings_.rt.limiterMode, 0, 3));
@@ -367,6 +368,17 @@ void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void OpenAMTX802Processor::releaseResources() {
     isPrepared_.store(false, std::memory_order_release);
+}
+
+void OpenAMTX802Processor::reset() {
+    postFx_.reset();
+    limiter_.reset();
+    midiOutFramer_.reset();
+    activeMidiNotes_.fill(false);
+    testChordActive_ = false;
+    testChordRemainingSamples_ = 0;
+    std::lock_guard<std::mutex> lk(boardMutex_);
+    board_.synth().panicAllVoices();
 }
 
 bool OpenAMTX802Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {

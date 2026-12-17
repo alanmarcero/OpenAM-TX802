@@ -378,6 +378,56 @@ int main(int argc, char** argv) {
     }
     std::cout << "  PASS (Full 24 KB SRAM state persisted & rebooted on Performance #" << int(savedPerfNum + 1) << "!)\n";
 
+    // [6b] DSP regressions: fastDamp ($71 0x43) ~6ms ramp & 49.1k->44.1k reconstruction filter anti-alias
+    {
+        YM2604_OPS2 s;
+        s.setHostSampleRate(YM2604_OPS2::NATIVE_RATE);
+        s.setMixLatch1(0xFE); s.setMixLatch2(0xFE);
+        auto sc = [&](uint8_t c) { s.receiveSubCpuByte(false, c); };
+        auto sd = [&](uint8_t d) { s.receiveSubCpuByte(true, d); };
+        sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+        sc(0x00); sd(63); sd(63); sd(63); sd(40);
+        sc(0x04); sd(0); sd(0); sd(0); sd(63);
+        sc(0x08); sd(0x23); sd(0x2C); sc(0x0B); sd(0x40);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x72); sd(0); sc(0x73); sd(0x6A); sd(0xA8); sc(0x74); sd(0x6A); sd(0xA8);
+        sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+        sc(0x81); sd(0x41);
+        std::vector<float> aL(512), aR(512);
+        s.renderBlock(aL.data(), aR.data(), 512);
+        sc(0x71); sd(0x43); // fastDamp
+        s.renderBlock(aL.data(), aR.data(), 10);
+        const int act10 = s.getTelemetry().totalActiveVoices;
+        s.renderBlock(aL.data(), aR.data(), 500);
+        const int act510 = s.getTelemetry().totalActiveVoices;
+        if (act10 != 1 || act510 != 0) {
+            std::cerr << "  FAIL: fastDamp ramp broken (act10=" << act10 << " act510=" << act510 << ")\n";
+            return 17;
+        }
+
+        // 23.2 kHz fixed sine resampled 49.1k -> 44.1k must be attenuated below -35 dB
+        s.reset();
+        s.setHostSampleRate(44100.0);
+        s.setMixLatch1(0xFE); s.setMixLatch2(0xFE);
+        sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+        sc(0x00); sd(63); sd(63); sd(63); sd(40);
+        sc(0x04); sd(0); sd(0); sd(0); sd(63);
+        sc(0x08); sd(0xFE); sd(0x9F); sc(0x0B); sd(0x40);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x72); sd(0); sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+        sc(0x81); sd(0x41);
+        std::vector<float> rL(8192), rR(8192);
+        s.renderBlock(rL.data(), rR.data(), 8192);
+        double alSq = 0.0;
+        for (size_t i = 1024; i < 8192; ++i) alSq += rL[i] * rL[i];
+        double alDb = 20.0 * std::log10(std::sqrt(alSq / 7168.0) + 1e-18);
+        if (alDb > -35.0) {
+            std::cerr << "  FAIL: 23.2 kHz foldback too loud: " << alDb << " dB\n";
+            return 18;
+        }
+        std::cout << "  PASS (fastDamp ramp active & 23.2 kHz foldback=" << alDb << " dB)\n";
+    }
+
     std::cout << "\nALL 6 HARDWARE VERIFICATION SUITES PASSED!\n";
     return 0;
 }
