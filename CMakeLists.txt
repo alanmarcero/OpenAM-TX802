@@ -99,6 +99,21 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/MiniKeyboard.cpp
         src/plugin/PluginEditor.h
         src/plugin/PluginEditor.cpp
+        src/plugin/faceplate/PanelGeometry.h
+        src/plugin/faceplate/PanelGeometry.cpp
+        src/plugin/faceplate/PanelLabels.h
+        src/plugin/faceplate/PanelLabels.cpp
+        src/plugin/faceplate/FaceplateView.h
+        src/plugin/faceplate/ChassisBake.h
+        src/plugin/faceplate/ChassisBake.cpp
+        src/plugin/faceplate/FaceplateFrame.h
+        src/plugin/faceplate/FaceplateFrame.cpp
+        src/plugin/faceplate/BloomPass.h
+        src/plugin/faceplate/BloomPass.cpp
+        src/plugin/faceplate/FactoryHits.h
+        src/plugin/faceplate/FactoryHits.cpp
+        src/plugin/StudioShelf.h
+        src/plugin/StudioShelf.cpp
     )
 
     target_compile_definitions(OpenAM_TX802 PUBLIC
@@ -114,6 +129,7 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
+        juce::juce_opengl
         juce::juce_dsp
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags
@@ -138,6 +154,21 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/MiniKeyboard.cpp
         src/plugin/PluginEditor.h
         src/plugin/PluginEditor.cpp
+        src/plugin/faceplate/PanelGeometry.h
+        src/plugin/faceplate/PanelGeometry.cpp
+        src/plugin/faceplate/PanelLabels.h
+        src/plugin/faceplate/PanelLabels.cpp
+        src/plugin/faceplate/FaceplateView.h
+        src/plugin/faceplate/ChassisBake.h
+        src/plugin/faceplate/ChassisBake.cpp
+        src/plugin/faceplate/FaceplateFrame.h
+        src/plugin/faceplate/FaceplateFrame.cpp
+        src/plugin/faceplate/BloomPass.h
+        src/plugin/faceplate/BloomPass.cpp
+        src/plugin/faceplate/FactoryHits.h
+        src/plugin/faceplate/FactoryHits.cpp
+        src/plugin/StudioShelf.h
+        src/plugin/StudioShelf.cpp
     )
     target_compile_definitions(render_screenshot PRIVATE
         JUCE_WEB_BROWSER=0
@@ -157,6 +188,7 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
+        juce::juce_opengl
         juce::juce_dsp
     )
 
