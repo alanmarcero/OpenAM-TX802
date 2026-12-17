@@ -1,10 +1,8 @@
 # OpenAM-TX802
 
-C++20 hardware-level emulator of the 1987-1988 Yamaha TX802 8-part multitimbral, 16-voice, 6-operator FM Tone Generator, packaged as a VST3, AU (macOS), and Standalone desktop application. It executes the original Yamaha `XB224` v1.5 6303Y firmware ROM on an emulated motherboard with a Hitachi HD63B03Y main CPU, 24 KB battery-backed SRAM, HD44780 2x40 dot-matrix LCD, Sub-CPU + YM3609 (EGM) + YM2604 (OPS2) FM synthesis engine, and Burr-Brown PCM54HP 16-bit DAC stage.
+C++20 hardware-level emulator of the 1987-1988 Yamaha TX802 8-part multitimbral, 16-voice, 6-operator FM Tone Generator, packaged as a VST3, AU (macOS), LV2 (Linux), CLAP, and Standalone desktop application. It executes the original Yamaha `XB224` v1.5 6303Y firmware ROM on an emulated motherboard with a Hitachi HD63B03Y main CPU, 24 KB battery-backed SRAM, HD44780 2x40 dot-matrix LCD, Sub-CPU + YM3609 (EGM) + YM2604 (OPS2) FM synthesis engine, and Burr-Brown PCM54HP 16-bit DAC stage.
 
 Unofficial preservation project: not made, endorsed, or supported by Yamaha Corporation.
-
-> **OpenAM-TX802 vs. OpenAM-TX802-Classic:** OpenAM-TX802 is the C++20 MIT-licensed workstation build featuring a live 6-operator FM algorithm topology scope, per-TG strip telemetry (`TG 1-8`), 64-performance dropdown browser, stereo width knob, toggleable `PCM54HP 16-BIT` DAC quantization, and a built-in 4-octave keyboard. If you prefer a compact 2U classic hardware rack faceplate closely matching the physical 1987 unit (C++17, MPL-2.0, with Linux LV2 support), see [OpenAM-TX802-Classic](https://github.com/alanmarcero/OpenAM-TX802-Classic).
 
 ![OpenAM-TX802 studio workstation front panel](docs/screenshots/preview.png)
 
@@ -58,7 +56,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the reverse-engineered memo
 
 ## Building from source
 
-Requires CMake 3.22+ and a C++20 compiler (MSVC, Clang-CL, GCC, or AppleClang). Formats default to VST3 and Standalone, plus AU on macOS. JUCE 8.0.9 is fetched from GitHub unless `-DJUCE_SOURCE_DIR=/path/to/JUCE` is set.
+Requires CMake 3.22+ and a C++20 compiler (MSVC, Clang-CL, GCC, or AppleClang). Formats default to VST3, CLAP, and Standalone, plus AU on macOS and LV2 on Linux. JUCE 8.0.9 is fetched from GitHub unless `-DJUCE_SOURCE_DIR=/path/to/JUCE` is set.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
