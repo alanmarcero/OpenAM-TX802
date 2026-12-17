@@ -1,6 +1,9 @@
 #include "FaceplateFrame.h"
 #include "PanelLabels.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace tx802::faceplate {
 namespace {
 
@@ -68,13 +71,52 @@ void blendSilk(juce::Image& target) {
 
 } // namespace
 
+void drawKeyLegends(juce::Graphics& g, juce::Rectangle<int> rect, PanelKey key) {
+    struct Line { juce::String text; float size; };
+    Line lines[3];
+    int count = 0;
+    if (primary(key).isNotEmpty()) lines[count++] = { primary(key), rect.getHeight() * 0.40f };
+    if (secondary(key).isNotEmpty()) lines[count++] = { secondary(key), rect.getHeight() * 0.22f };
+    if (tertiary(key).isNotEmpty()) lines[count++] = { tertiary(key), rect.getHeight() * 0.18f };
+    float total = 0.0f;
+    for (int i = 0; i < count; ++i) total += lines[i].size;
+    float y = static_cast<float>(rect.getY()) + (static_cast<float>(rect.getHeight()) - total) * 0.5f;
+    g.setColour(juce::Colour(kLegend));
+    for (int i = 0; i < count; ++i) {
+        const int bandH = std::max(1, static_cast<int>(std::lround(lines[i].size)));
+        const auto band = juce::Rectangle<int>(rect.getX() + 1, static_cast<int>(std::lround(y)),
+                                                std::max(1, rect.getWidth() - 2), bandH);
+        g.setFont(juce::Font(juce::FontOptions(std::max(6.0f, lines[i].size * 0.92f))));
+        g.drawFittedText(lines[i].text, band, juce::Justification::centred, 1, 0.5f);
+        y += lines[i].size;
+    }
+}
+
+void drawKeys(juce::Graphics& g, const FaceplateView& view, ChassisBake& bake) {
+    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
+        const auto key = static_cast<PanelKey>(i);
+        const bool down = view.keyDown[static_cast<size_t>(i)];
+        const int state = down ? 2 : (view.keyHover[static_cast<size_t>(i)] ? 1 : 0);
+        const auto rect = panelKeyPx(key).translated(0, down ? 1 : 0);
+        g.setOpacity(1.0f);
+        g.drawImage(bake.keyCap(state), rect.toFloat());
+        drawKeyLegends(g, rect, key);
+    }
+}
+
 void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, ChassisBake& bake, BloomPass* bloomOrNull) {
-    juce::ignoreUnused(view, bloomOrNull);
+    juce::ignoreUnused(bloomOrNull);
     if (target.getWidth() < 1 || target.getHeight() < 1) return;
     const auto& chassis = bake.litChassis(target.getWidth(), target.getHeight());
-    juce::Graphics g(target);
-    g.drawImageAt(chassis, 0, 0);
+    {
+        juce::Graphics g(target);
+        g.drawImageAt(chassis, 0, 0);
+    }
     blendSilk(target);
+    {
+        juce::Graphics g(target);
+        drawKeys(g, view, bake);
+    }
 }
 
 } // namespace tx802::faceplate

@@ -280,9 +280,9 @@ const juce::Image& ChassisBake::keyCap(int state) {
                 }
             }
             if (state == 2 && cap.contains(x, y)) {
-                c.r = cl01(c.r * 0.90f);
-                c.g = cl01(c.g * 0.90f);
-                c.b = cl01(c.b * 0.90f);
+                c.r = cl01(c.r * 0.45f);
+                c.g = cl01(c.g * 0.45f);
+                c.b = cl01(c.b * 0.45f);
             }
             writePx(bits, x, y, c);
         }
