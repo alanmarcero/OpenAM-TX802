@@ -110,6 +110,8 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/FaceplateFrame.cpp
         src/plugin/faceplate/BloomPass.h
         src/plugin/faceplate/BloomPass.cpp
+        src/plugin/faceplate/FactoryHits.h
+        src/plugin/faceplate/FactoryHits.cpp
         src/plugin/StudioShelf.h
         src/plugin/StudioShelf.cpp
     )
@@ -163,6 +165,8 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/FaceplateFrame.cpp
         src/plugin/faceplate/BloomPass.h
         src/plugin/faceplate/BloomPass.cpp
+        src/plugin/faceplate/FactoryHits.h
+        src/plugin/faceplate/FactoryHits.cpp
         src/plugin/StudioShelf.h
         src/plugin/StudioShelf.cpp
     )

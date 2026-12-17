@@ -263,6 +263,17 @@ void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, C
         drawSharpLeds(g, view);
         if (view.romLoaded && view.displayOn)
             drawGlassSpecular(g);
+        auto power = silkPx(SilkId::PowerCap).toFloat().translated(0.0f, 1.0f).reduced(1.0f);
+        g.setColour(juce::Colour(0xFF101010));
+        g.fillRoundedRectangle(power, 2.0f);
+        if (view.cartInserted) {
+            g.setColour(juce::Colour(0xFF2A2A28));
+            g.fillRect(silkPx(SilkId::CartridgeWell).reduced(8, 10));
+        }
+        if (view.dragHover) {
+            g.setColour(juce::Colour(kSilkRed));
+            g.drawRect(juce::Rectangle<int>(0, 0, target.getWidth(), target.getHeight()).reduced(2), 1);
+        }
     }
 }
 

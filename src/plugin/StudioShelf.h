@@ -16,6 +16,7 @@ public:
     void setExternalNoteHighlight(int note, bool on);
 
     void mouseDown(const juce::MouseEvent& e) override;
+    void paint(juce::Graphics& g) override;
     void resized() override;
 
     MiniKeyboard& miniKeyboard() { return miniKeyboard_; }

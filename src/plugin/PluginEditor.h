@@ -155,6 +155,8 @@ public:
     bool auditionKeyboardIsOnShelfForTest() const;
     bool wheelsVisibleForTest() const;
     bool toolRowVisibleForTest() const;
+    bool powerCapIsOnFaceForTest() const;
+    bool cartridgeSlotIsOnFaceForTest() const;
 
 private:
     class FaceplateComponent;

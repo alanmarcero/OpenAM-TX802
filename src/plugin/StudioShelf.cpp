@@ -1,4 +1,5 @@
 #include "StudioShelf.h"
+#include "faceplate/PanelGeometry.h"
 
 namespace tx802 {
 
@@ -175,6 +176,21 @@ void StudioShelf::updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& sna
     suppressPerfCombo_ = false;
 
     clearLatchBtn_.setVisible(processor_.hasAnyLatchedKey());
+}
+
+void StudioShelf::paint(juce::Graphics& g) {
+    if (!kbVisible_) return;
+    auto bed = getLocalBounds().withTrimmedTop(36);
+    g.setColour(juce::Colour(0xFF1C1C1C));
+    g.fillRect(bed.withWidth(100));
+    g.setColour(juce::Colours::black.withAlpha(0.60f));
+    g.fillRect(bed.withWidth(100).reduced(10, 8));
+    g.setColour(juce::Colour(faceplate::kSilkWhite));
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    auto pitchLabel = pitchWheel_.getBounds().withY(bed.getBottom() - 12).withHeight(11);
+    auto modLabel = modWheel_.getBounds().withY(bed.getBottom() - 12).withHeight(11);
+    g.drawFittedText("PITCH", pitchLabel, juce::Justification::centred, 1);
+    g.drawFittedText("MOD", modLabel, juce::Justification::centred, 1);
 }
 
 void StudioShelf::resized() {
