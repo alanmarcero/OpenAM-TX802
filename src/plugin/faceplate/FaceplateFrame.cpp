@@ -205,7 +205,6 @@ const juce::Image& restingPlate(ChassisBake& bake, int w, int h) {
         juce::Graphics g(cached);
         g.drawImageAt(bake.litChassis(w, h), 0, 0);
     }
-    blendSilk(cached);
     {
         juce::Graphics g(cached);
         drawKeys(g, {}, bake);
@@ -257,6 +256,7 @@ void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, C
     if (bloomOrNull != nullptr) bloomOrNull->kawase(emissive);
     else BloomPass::kawaseCpu(emissive);
     BloomPass::addInto(target, emissive);
+    blendSilk(target);
     {
         juce::Graphics g(target);
         drawLcdGlyphs(g, view);
