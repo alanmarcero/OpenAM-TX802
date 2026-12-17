@@ -92,6 +92,87 @@ void drawKeyLegends(juce::Graphics& g, juce::Rectangle<int> rect, PanelKey key) 
     }
 }
 
+void fillDot(juce::Graphics& g, float dx, float dy, float dotW, float dotH, juce::Colour colour) {
+    const int x0 = static_cast<int>(std::floor(dx));
+    const int y0 = static_cast<int>(std::floor(dy));
+    const int x1 = std::max(x0 + 1, static_cast<int>(std::floor(dx + dotW)));
+    const int y1 = std::max(y0 + 1, static_cast<int>(std::floor(dy + dotH)));
+    g.setColour(colour);
+    g.fillRect(x0, y0, x1 - x0, y1 - y0);
+}
+
+void drawLcdAndLeds(juce::Graphics& g, const FaceplateView& view) {
+    const auto glass = silkPx(SilkId::LcdGlass);
+    if (view.romLoaded && view.displayOn) {
+        juce::ColourGradient rad(juce::Colour(kLcdCenter),
+                                 static_cast<float>(glass.getCentreX()),
+                                 static_cast<float>(glass.getCentreY()),
+                                 juce::Colour(kLcdEdge),
+                                 static_cast<float>(glass.getX()),
+                                 static_cast<float>(glass.getY()),
+                                 true);
+        g.setGradientFill(rad);
+        g.fillRect(glass);
+
+        const auto active = glass.reduced(4);
+        const float cellW = static_cast<float>(active.getWidth()) / 40.0f;
+        const float cellH = static_cast<float>(active.getHeight()) / 2.0f;
+        const float charW = cellW * 0.84f;
+        const float charH = cellH * 0.82f;
+        const float dotW = charW / 5.0f;
+        const float dotH = charH / 8.0f;
+        const float padX = (cellW - charW) * 0.5f;
+        const float padY = (cellH - charH) * 0.5f;
+        const auto field = juce::Colour(kLcdCenter);
+        const auto unlitDot = field.withBrightness(std::max(0.0f, field.getBrightness() - 0.08f));
+        const auto litDot = juce::Colour(kLcdGlyph);
+
+        for (int r = 0; r < HD44780::ROWS; ++r) {
+            const auto& line = (r == 0) ? view.lcd.line0 : view.lcd.line1;
+            for (int c = 0; c < HD44780::COLS; ++c) {
+                const auto glyph = HD44780::getGlyph(line[static_cast<size_t>(c)], view.lcd.cgram);
+                const bool cursor = view.lcd.cursorRow == r && view.lcd.cursorCol == c;
+                const bool invert = cursor && view.lcd.blinkOn && view.blinkHigh;
+                const bool underline = cursor && view.lcd.cursorOn;
+                const float colX = static_cast<float>(active.getX()) + static_cast<float>(c) * cellW + padX;
+                const float rowY = static_cast<float>(active.getY()) + static_cast<float>(r) * cellH + padY;
+                for (int py = 0; py < 8; ++py) {
+                    uint8_t bits = glyph[static_cast<size_t>(py)];
+                    if (underline && py == 7) bits = 0x1F;
+                    if (invert) bits = static_cast<uint8_t>((~bits) & 0x1F);
+                    for (int px = 0; px < 5; ++px) {
+                        const bool on = ((bits >> (4 - px)) & 1) != 0;
+                        fillDot(g, colX + static_cast<float>(px) * dotW, rowY + static_cast<float>(py) * dotH,
+                                dotW, dotH, on ? litDot : unlitDot);
+                    }
+                }
+            }
+        }
+    } else {
+        g.setColour(juce::Colour(kLcdUnlit));
+        g.fillRect(glass);
+        g.setColour(juce::Colour(kLcdHint));
+        g.setFont(juce::Font(juce::FontOptions(std::max(8.0f, glass.getHeight() * 0.28f))));
+        const auto top = glass.withHeight(glass.getHeight() * 2 / 5);
+        const auto bottom = glass.withTrimmedTop(glass.getHeight() * 3 / 5);
+        g.drawFittedText(view.unpoweredLcdLine0, top, juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText(view.unpoweredLcdLine1, bottom, juce::Justification::centred, 1, 0.7f);
+    }
+
+    for (int i = 0; i < 8; ++i) {
+        const auto led = tgLedPx(i);
+        if (view.tgLedOn[static_cast<size_t>(i)]) {
+            g.setColour(juce::Colour(kLedOn));
+            g.fillRect(led);
+            g.setColour(juce::Colour(0xFFFFE8E4));
+            g.fillRect(led.getX(), led.getY(), 1, 1);
+        } else {
+            g.setColour(juce::Colour(kLedOff));
+            g.fillRect(led);
+        }
+    }
+}
+
 void drawKeys(juce::Graphics& g, const FaceplateView& view, ChassisBake& bake) {
     for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
         const auto key = static_cast<PanelKey>(i);
@@ -116,6 +197,7 @@ void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, C
     {
         juce::Graphics g(target);
         drawKeys(g, view, bake);
+        drawLcdAndLeds(g, view);
     }
 }
 
