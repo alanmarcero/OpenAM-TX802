@@ -696,7 +696,8 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 }
             }
 
-            if (opP.isCarrier && (opS.stage < 4 || opS.stage == 5) && opS.envAtten < 3800.0 && opS.noteAtten < 0xFE) {
+            const bool carrierRisingInRelease = (opS.stage == 3 && opP.egLevel[3] < 60 && opS.envAtten > static_cast<double>(opP.egLevel[3]) * 64.0);
+            if (opP.isCarrier && (opS.stage < 4 || opS.stage == 5) && (opS.envAtten < 3800.0 || carrierRisingInRelease) && opS.noteAtten < 0xFE) {
                 anyCarrierAlive = true;
             }
 

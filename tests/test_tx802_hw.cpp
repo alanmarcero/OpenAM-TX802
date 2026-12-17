@@ -512,6 +512,29 @@ int main(int argc, char** argv) {
             return 21;
         }
         std::cout << "  PASS (softClip C^1 knee slope=" << slope << " p090=" << p090 << " p094=" << p094 << " p400=" << p400 << ")\n";
+
+        // Wave 5D regression: rising release (L3=63 -> L4=38, above 2380 jump threshold) must stay alive and rise
+        s.reset(); s.setHostSampleRate(48000.0); s.setMixLatch1(0xFE); s.setMixLatch2(0xFE); s.setMasterGain(1.0f);
+        sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+        sc(0x00); sd(63); sd(63); sd(63); sd(52); sc(0x04); sd(0); sd(63); sd(63); sd(38);
+        sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x72); sd(0); sc(0x74); sd(0x96); sd(0x20); sc(0x73); sd(0x96); sd(0x20);
+        sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x04);
+        sc(0x81); sd(0x00); // key on voice 0 (R1..R3=63, L3=63 -> immediately settles at 4096)
+        std::vector<float> rrL(4096), rrR(4096);
+        s.renderBlock(rrL.data(), rrR.data(), 2048);
+        float prePk = 0.0f;
+        for (int i = 1536; i < 2048; ++i) prePk = std::max(prePk, std::abs(rrL[size_t(i)]));
+        sc(0x71); sd(0x02); // key off voice 0 -> stage 3 rising from 4096 -> 38*64=2432 (> 2380)
+        s.renderBlock(rrL.data(), rrR.data(), 4096);
+        float relPk = 0.0f;
+        for (int i = 64; i < 4096; ++i) relPk = std::max(relPk, std::abs(rrL[size_t(i)]));
+        if (!(prePk < 1e-4f && relPk > 1e-4f)) {
+            std::cerr << "  FAIL: rising release L3=63->L4=38 died prematurely (prePk=" << prePk << " relPk=" << relPk << ")\n";
+            return 22;
+        }
+        std::cout << "  PASS (rising release L3=63->L4=38 prePk=" << prePk << " relPk=" << relPk << ")\n";
     }
 
     std::cout << "\nALL 6 HARDWARE VERIFICATION SUITES PASSED!\n";
