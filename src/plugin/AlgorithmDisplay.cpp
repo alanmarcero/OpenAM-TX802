@@ -78,12 +78,15 @@ void AlgorithmDisplay::setVoiceInfo(const TX802Board::VoiceInspector& info, int 
 }
 
 void AlgorithmDisplay::paint(juce::Graphics& g) {
+    const auto paper = juce::Colour(0xFFD9D4C8);
+    const auto ink = juce::Colour(0xFF1A1A1A);
+    const auto track = juce::Colour(0xFFC4BEB2);
     auto b = getLocalBounds().toFloat();
-    g.setColour(juce::Colour(0xFFD9D4C8));
+    g.setColour(paper);
     g.fillRect(b);
 
     if (!romLoaded_) {
-        g.setColour(juce::Colour(0xFF546872));
+        g.setColour(ink);
         g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
         g.drawText("FM TOPOLOGY INSPECTOR  (LIVE SRAM)", b, juce::Justification::centred);
         return;
@@ -94,30 +97,25 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
 
     // Header badge: [TG1] E.PIANO 1      ALG 05  FB 6  POLY
     auto tgPill = header.removeFromLeft(30.0f).reduced(0.0f, 1.5f);
-    g.setColour(juce::Colour(0xFF133A30));
-    g.fillRoundedRectangle(tgPill, 2.5f);
-    g.setColour(juce::Colour(0xFF3CE0B2).withAlpha(0.7f));
+    g.setColour(ink);
     g.drawRoundedRectangle(tgPill, 2.5f, 0.8f);
-    g.setColour(juce::Colour(0xFF1A1A1A));
     g.setFont(juce::FontOptions(9.0f, juce::Font::bold));
     g.drawText("TG" + juce::String(selectedTg_ + 1), tgPill, juce::Justification::centred, false);
 
     header.removeFromLeft(5.0f);
-    g.setColour(juce::Colour(0xFFDFF4EE));
+    g.setColour(ink);
     g.setFont(juce::FontOptions(10.5f, juce::Font::bold));
     juce::String voiceName = juce::String(info_.voiceName).trimEnd();
     g.drawText(voiceName, header.removeFromLeft(116.0f), juce::Justification::centredLeft, false);
 
-    // Right metadata pill
-    g.setColour(juce::Colour(0xFFEFAD52));
+    g.setColour(ink);
     g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
     juce::String meta = "ALG " + juce::String(info_.algorithm + 1).paddedLeft('0', 2)
                       + " | FB " + juce::String(info_.feedback)
                       + (info_.monoMode ? " | MONO" : " | POLY");
     g.drawText(meta, header, juce::Justification::centredRight, false);
 
-    // Subtle header rule
-    g.setColour(juce::Colour(0xFF1D3036));
+    g.setColour(ink);
     g.drawHorizontalLine(static_cast<int>(inner.getY() + 1), inner.getX(), inner.getRight());
     inner.removeFromTop(4.0f);
 
@@ -127,8 +125,7 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
     inner.removeFromLeft(5.0f);
     auto opBarsArea = inner;
 
-    // Subtle vertical divider between diagram and operator bars
-    g.setColour(juce::Colour(0xFF1A292E));
+    g.setColour(ink);
     g.drawVerticalLine(static_cast<int>(diagArea.getRight() + 2.0f), inner.getY(), inner.getBottom());
 
     auto layout = getAlgorithmLayout(info_.algorithm);
@@ -146,35 +143,28 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
         pos[static_cast<size_t>(n.opNum)] = {cx, cy};
     }
 
-    // Carrier output sum bus across bottom with soft emerald glow
     float busY = diagArea.getBottom() - 2.5f;
-    g.setColour(juce::Colour(0xFF38E0AE).withAlpha(0.18f));
-    g.drawLine(diagArea.getX() + 6.0f, busY, diagArea.getRight() - 6.0f, busY, 3.2f);
-    g.setColour(juce::Colour(0xFF32B890));
+    g.setColour(ink);
     g.drawLine(diagArea.getX() + 6.0f, busY, diagArea.getRight() - 6.0f, busY, 1.1f);
     for (int op = 1; op <= 6; ++op) {
         if (layout.carrierMask & (1u << (op - 1))) {
             auto p = pos[static_cast<size_t>(op)];
-            g.setColour(juce::Colour(0xFF3CD4A6));
+            g.setColour(ink);
             g.drawLine(p.x, p.y + boxH * 0.5f, p.x, busY, 1.2f);
             g.fillEllipse(p.x - 1.8f, busY - 1.8f, 3.6f, 3.6f);
         }
     }
 
-    // Modulation edges with tiny downward arrowheads
     for (int e = 0; e < layout.edgeCount; ++e) {
         auto p1 = pos[static_cast<size_t>(layout.edges[static_cast<size_t>(e)].srcOp)];
         auto p2 = pos[static_cast<size_t>(layout.edges[static_cast<size_t>(e)].dstOp)];
         float x1 = p1.x, y1 = p1.y + boxH * 0.5f;
         float x2 = p2.x, y2 = p2.y - boxH * 0.5f;
-        g.setColour(juce::Colour(0xFF7CA4B8));
+        g.setColour(ink);
         g.drawLine(x1, y1, x2, y2, 1.2f);
-        // Tiny target dot
-        g.setColour(juce::Colour(0xFFA8D4E8));
         g.fillEllipse(x2 - 1.5f, y2 - 2.2f, 3.0f, 3.0f);
     }
 
-    // Feedback loop with amber phosphor glow when FB > 0
     if (layout.fbSrc >= 1 && layout.fbDst >= 1) {
         auto ps = pos[static_cast<size_t>(layout.fbSrc)];
         auto pd = pos[static_cast<size_t>(layout.fbDst)];
@@ -186,19 +176,12 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
         fbPath.lineTo(loopX, topY);
         fbPath.lineTo(pd.x, topY);
         fbPath.lineTo(pd.x, pd.y - boxH * 0.5f);
-        if (info_.feedback > 0) {
-            g.setColour(juce::Colour(0xFFF0A642).withAlpha(0.28f));
-            g.strokePath(fbPath, juce::PathStrokeType(3.0f));
-            g.setColour(juce::Colour(0xFFF5B656));
-            g.strokePath(fbPath, juce::PathStrokeType(1.2f));
+        g.setColour(info_.feedback > 0 ? ink : ink.withAlpha(0.35f));
+        g.strokePath(fbPath, juce::PathStrokeType(1.2f));
+        if (info_.feedback > 0)
             g.fillEllipse(pd.x - 1.5f, pd.y - boxH * 0.5f - 2.2f, 3.0f, 3.0f);
-        } else {
-            g.setColour(juce::Colour(0xFF354248));
-            g.strokePath(fbPath, juce::PathStrokeType(1.0f));
-        }
     }
 
-    // 6 Operator tiles (Carriers: luminous jade-emerald; Modulators: crisp cool steel-amber)
     for (const auto& n : layout.nodes) {
         int opNum = n.opNum;        // 1..6
         int romIdx = 6 - opNum;     // 0=OP6 .. 5=OP1
@@ -210,24 +193,11 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
         auto c = pos[static_cast<size_t>(opNum)];
         juce::Rectangle<float> r(c.x - boxW * 0.5f, c.y - boxH * 0.5f, boxW, boxH);
 
-        if (active && carrier) {
-            g.setColour(juce::Colour(0xFF38E0AE).withAlpha(0.16f));
-            g.fillRoundedRectangle(r.expanded(1.5f), 3.8f);
-        }
-
-        juce::Colour fill = active
-            ? (carrier ? juce::Colour(0xFF144236) : juce::Colour(0xFF18242D))
-            : juce::Colour(0xFF101518);
-        juce::Colour stroke = active
-            ? (carrier ? juce::Colour(0xFF4BF0C0) : juce::Colour(0xFF7CA4BA))
-            : juce::Colour(0xFF2D383E);
-
-        g.setColour(fill);
+        g.setColour(paper);
         g.fillRoundedRectangle(r, 3.0f);
-        g.setColour(stroke);
+        g.setColour(active ? ink : ink.withAlpha(0.40f));
         g.drawRoundedRectangle(r, 3.0f, carrier ? 1.3f : 1.0f);
 
-        g.setColour(active ? juce::Colour(0xFFF2FAF8) : juce::Colour(0xFF4D5A61));
         g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
         g.drawText(juce::String(opNum), r, juce::Justification::centred, false);
     }
@@ -238,12 +208,11 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
         int romIdx = 6 - opNum;
         const auto& op = info_.ops[static_cast<size_t>(romIdx)];
         bool enabled = ((info_.opEnableMask >> romIdx) & 1) != 0;
-        bool carrier = ((layout.carrierMask >> (opNum - 1)) & 1) != 0;
 
         auto row = opBarsArea.withY(opBarsArea.getY() + static_cast<float>(opNum - 1) * rowH).withHeight(rowH - 1.0f);
 
         auto idBox = row.removeFromLeft(13.0f);
-        g.setColour(carrier ? juce::Colour(0xFF4BF0C0) : juce::Colour(0xFF93AAB6));
+        g.setColour(enabled ? ink : ink.withAlpha(0.40f));
         g.setFont(juce::FontOptions(8.8f, juce::Font::bold));
         g.drawText(juce::String(opNum), idBox, juce::Justification::centredLeft, false);
 
@@ -255,36 +224,27 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
         } else {
             fStr = "FIX";
         }
-        g.setColour(enabled ? juce::Colour(0xFFC2D4DC) : juce::Colour(0xFF48545A));
+        g.setColour(enabled ? ink : ink.withAlpha(0.40f));
         g.setFont(juce::FontOptions(8.2f, juce::Font::plain));
         g.drawText(fStr, freqBox, juce::Justification::centredLeft, false);
 
         auto olBox = row.removeFromRight(18.0f);
-        g.setColour(enabled ? (carrier ? juce::Colour(0xFF7BE8C6) : juce::Colour(0xFFE8B46E))
-                            : juce::Colour(0xFF465258));
+        g.setColour(enabled ? ink : ink.withAlpha(0.40f));
         g.setFont(juce::FontOptions(8.0f, juce::Font::bold));
         g.drawText(juce::String(op.ol).paddedLeft('0', 2), olBox, juce::Justification::centredRight, false);
 
-        // Segmented 10-cell bar meter
         auto barRect = row.reduced(2.0f, 2.6f);
         constexpr int segs = 10;
         float gap = 1.2f;
         float segW = (barRect.getWidth() - gap * (segs - 1)) / static_cast<float>(segs);
         int litSegs = enabled ? static_cast<int>(std::round((op.ol / 99.0f) * segs)) : 0;
-        juce::Colour onCol = carrier ? juce::Colour(0xFF1A1A1A) : juce::Colour(0xFFEA9C46);
 
         for (int s = 0; s < segs; ++s) {
             float sx = barRect.getX() + static_cast<float>(s) * (segW + gap);
-            g.setColour(s < litSegs ? onCol : juce::Colour(0xFF152025));
+            g.setColour(s < litSegs ? ink : track);
             g.fillRoundedRectangle(sx, barRect.getY(), segW, barRect.getHeight(), 0.9f);
         }
     }
-
-    // Subtle glass top sheen matching the LCD beside it
-    juce::ColourGradient gloss(juce::Colours::white.withAlpha(0.055f), b.getX(), b.getY(),
-                               juce::Colours::transparentWhite, b.getX() + 20.0f, b.getY() + b.getHeight() * 0.36f, false);
-    g.setGradientFill(gloss);
-    g.fillRoundedRectangle(b.reduced(1.5f).withHeight(b.getHeight() * 0.38f), 4.0f);
 }
 
 } // namespace tx802
