@@ -108,6 +108,8 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/ChassisBake.cpp
         src/plugin/faceplate/FaceplateFrame.h
         src/plugin/faceplate/FaceplateFrame.cpp
+        src/plugin/faceplate/BloomPass.h
+        src/plugin/faceplate/BloomPass.cpp
         src/plugin/StudioShelf.h
         src/plugin/StudioShelf.cpp
     )
@@ -125,6 +127,7 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
+        juce::juce_opengl
         juce::juce_dsp
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags
@@ -158,6 +161,8 @@ if(TX802_BUILD_PLUGIN)
         src/plugin/faceplate/ChassisBake.cpp
         src/plugin/faceplate/FaceplateFrame.h
         src/plugin/faceplate/FaceplateFrame.cpp
+        src/plugin/faceplate/BloomPass.h
+        src/plugin/faceplate/BloomPass.cpp
         src/plugin/StudioShelf.h
         src/plugin/StudioShelf.cpp
     )
@@ -179,6 +184,7 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
+        juce::juce_opengl
         juce::juce_dsp
     )
 

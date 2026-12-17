@@ -1,4 +1,5 @@
 #include "FaceplateFrame.h"
+#include "BloomPass.h"
 #include "PanelLabels.h"
 
 #include <algorithm>
@@ -101,7 +102,7 @@ void fillDot(juce::Graphics& g, float dx, float dy, float dotW, float dotH, juce
     g.fillRect(x0, y0, x1 - x0, y1 - y0);
 }
 
-void drawLcdAndLeds(juce::Graphics& g, const FaceplateView& view) {
+void drawLcdField(juce::Graphics& g, const FaceplateView& view) {
     const auto glass = silkPx(SilkId::LcdGlass);
     if (view.romLoaded && view.displayOn) {
         juce::ColourGradient rad(juce::Colour(kLcdCenter),
@@ -113,7 +114,15 @@ void drawLcdAndLeds(juce::Graphics& g, const FaceplateView& view) {
                                  true);
         g.setGradientFill(rad);
         g.fillRect(glass);
+        return;
+    }
+    g.setColour(juce::Colour(kLcdUnlit));
+    g.fillRect(glass);
+}
 
+void drawLcdGlyphs(juce::Graphics& g, const FaceplateView& view) {
+    const auto glass = silkPx(SilkId::LcdGlass);
+    if (view.romLoaded && view.displayOn) {
         const auto active = glass.reduced(4);
         const float cellW = static_cast<float>(active.getWidth()) / 40.0f;
         const float cellH = static_cast<float>(active.getHeight()) / 2.0f;
@@ -148,17 +157,17 @@ void drawLcdAndLeds(juce::Graphics& g, const FaceplateView& view) {
                 }
             }
         }
-    } else {
-        g.setColour(juce::Colour(kLcdUnlit));
-        g.fillRect(glass);
-        g.setColour(juce::Colour(kLcdHint));
-        g.setFont(juce::Font(juce::FontOptions(std::max(8.0f, glass.getHeight() * 0.28f))));
-        const auto top = glass.withHeight(glass.getHeight() * 2 / 5);
-        const auto bottom = glass.withTrimmedTop(glass.getHeight() * 3 / 5);
-        g.drawFittedText(view.unpoweredLcdLine0, top, juce::Justification::centred, 1, 0.7f);
-        g.drawFittedText(view.unpoweredLcdLine1, bottom, juce::Justification::centred, 1, 0.7f);
+        return;
     }
+    g.setColour(juce::Colour(kLcdHint));
+    g.setFont(juce::Font(juce::FontOptions(std::max(8.0f, glass.getHeight() * 0.28f))));
+    const auto top = glass.withHeight(glass.getHeight() * 2 / 5);
+    const auto bottom = glass.withTrimmedTop(glass.getHeight() * 3 / 5);
+    g.drawFittedText(view.unpoweredLcdLine0, top, juce::Justification::centred, 1, 0.7f);
+    g.drawFittedText(view.unpoweredLcdLine1, bottom, juce::Justification::centred, 1, 0.7f);
+}
 
+void drawSharpLeds(juce::Graphics& g, const FaceplateView& view) {
     for (int i = 0; i < 8; ++i) {
         const auto led = tgLedPx(i);
         if (view.tgLedOn[static_cast<size_t>(i)]) {
@@ -185,19 +194,75 @@ void drawKeys(juce::Graphics& g, const FaceplateView& view, ChassisBake& bake) {
     }
 }
 
-void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, ChassisBake& bake, BloomPass* bloomOrNull) {
-    juce::ignoreUnused(bloomOrNull);
-    if (target.getWidth() < 1 || target.getHeight() < 1) return;
-    const auto& chassis = bake.litChassis(target.getWidth(), target.getHeight());
+const juce::Image& restingPlate(ChassisBake& bake, int w, int h) {
+    static juce::Image cached;
+    static int cachedW = 0;
+    static int cachedH = 0;
+    if (cached.isValid() && cachedW == w && cachedH == h)
+        return cached;
+    cached = juce::Image(juce::Image::ARGB, w, h, true);
     {
-        juce::Graphics g(target);
-        g.drawImageAt(chassis, 0, 0);
+        juce::Graphics g(cached);
+        g.drawImageAt(bake.litChassis(w, h), 0, 0);
     }
-    blendSilk(target);
+    blendSilk(cached);
+    {
+        juce::Graphics g(cached);
+        drawKeys(g, {}, bake);
+    }
+    cachedW = w;
+    cachedH = h;
+    return cached;
+}
+
+void drawChangedKeys(juce::Graphics& g, const FaceplateView& view, ChassisBake& bake, const juce::Image& chassis) {
+    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
+        const bool down = view.keyDown[static_cast<size_t>(i)];
+        const bool hover = view.keyHover[static_cast<size_t>(i)];
+        if (!down && !hover) continue;
+        const auto key = static_cast<PanelKey>(i);
+        const auto hole = panelKeyPx(key).expanded(1);
+        g.saveState();
+        g.reduceClipRegion(hole);
+        g.drawImageAt(chassis, 0, 0);
+        g.restoreState();
+        const int state = down ? 2 : 1;
+        const auto rect = panelKeyPx(key).translated(0, down ? 1 : 0);
+        g.drawImage(bake.keyCap(state), rect.toFloat());
+        drawKeyLegends(g, rect, key);
+    }
+}
+
+void drawGlassSpecular(juce::Graphics& g) {
+    const auto glass = silkPx(SilkId::LcdGlass).toFloat();
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.fillRect(glass.withHeight(glass.getHeight() * 0.40f));
+    g.setColour(juce::Colours::white.withAlpha(0.18f));
+    g.fillRect(glass.getX(), glass.getY(), glass.getWidth(), 1.0f);
+}
+
+void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, ChassisBake& bake, BloomPass* bloomOrNull) {
+    if (target.getWidth() < 1 || target.getHeight() < 1) return;
+    const int w = target.getWidth();
+    const int h = target.getHeight();
+    const auto& chassis = bake.litChassis(w, h);
+    const auto& plate = restingPlate(bake, w, h);
     {
         juce::Graphics g(target);
-        drawKeys(g, view, bake);
-        drawLcdAndLeds(g, view);
+        g.drawImageAt(plate, 0, 0);
+        drawChangedKeys(g, view, bake, chassis);
+        drawLcdField(g, view);
+    }
+    auto emissive = BloomPass::makeEmissive(view, w, h);
+    if (bloomOrNull != nullptr) bloomOrNull->kawase(emissive);
+    else BloomPass::kawaseCpu(emissive);
+    BloomPass::addInto(target, emissive);
+    {
+        juce::Graphics g(target);
+        drawLcdGlyphs(g, view);
+        drawSharpLeds(g, view);
+        if (view.romLoaded && view.displayOn)
+            drawGlassSpecular(g);
     }
 }
 
