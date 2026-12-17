@@ -399,6 +399,8 @@ void YM2604_OPS2::executeSubCpuCommand(uint8_t cmd, const uint8_t* d, int len) {
             for (int i = 0; i < 6; ++i) {
                 v.ops[i].envAtten = 4096.0;
                 v.ops[i].stage = 4;
+                v.ops[i].fbPrev1 = 0;
+                v.ops[i].fbPrev2 = 0;
             }
             break;
         }
@@ -472,8 +474,9 @@ void YM2604_OPS2::triggerVoiceKeyOff(int voiceIdx, bool fastDamp) {
 }
 
 void YM2604_OPS2::updateLfo(double& phase, double& delayEnv, double& sh, uint16_t speed, uint16_t delay, uint8_t wave, double& outVal) {
-    // Verified from $D46E: speed ranges from ~0x0016 (0.06 Hz) to ~0x6800 (~48 Hz)
-    double hz = std::clamp(speed / 560.0, 0.05, 50.0);
+    // TX802 16-bit LFO speed ($30) is a direct 24-bit phase increment at NATIVE_RATE:
+    // LFS=0 (0x0016) -> 0.064 Hz, LFS=35 (0x07BC) -> 5.79 Hz, LFS=70 (0x1680) -> 16.86 Hz, LFS=99 (0x43BC) -> 50.74 Hz.
+    double hz = std::clamp(static_cast<double>(speed) * (NATIVE_RATE / 16777216.0), 0.02, 60.0);
     double inc = hz / NATIVE_RATE;
     double oldPhase = phase;
     phase += inc;
@@ -552,6 +555,12 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 v.currentPitch = std::max(static_cast<double>(v.targetPitch), v.currentPitch - portaSpeed);
         }
 
+        double pitchNow = v.currentPitch;
+        if (mtg.portaGliss != 0 && v.currentPitch != static_cast<double>(v.targetPitch)) {
+            constexpr double kSemi = 4096.0 / 12.0;
+            pitchNow = std::round(pitchNow / kSemi) * kSemi;
+        }
+
         // Pitch EG advance (4 stages; stages 0..2 while keyDown, stage 3 on release)
         if (v.pegStage < 4) {
             int st = v.pegStage;
@@ -613,7 +622,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
             driftCounts = kVoiceDrift[vIdx] * static_cast<double>(vintageDrift_) * 48.0; // up to ~14 cents
         }
 
-        double basePitch = v.currentPitch
+        double basePitch = pitchNow
                          + static_cast<double>(mtg.tgTune)
                          + static_cast<double>(mtg.pitchBend) * 0.25
                          + static_cast<double>(mtg.ctrlPitchBias) * 0.25
