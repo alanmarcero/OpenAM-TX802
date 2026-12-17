@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "StudioShelf.h"
+#include "faceplate/BloomPass.h"
 #include "faceplate/FaceplateFrame.h"
 #include "faceplate/FaceplateView.h"
 #include "faceplate/PanelGeometry.h"
@@ -480,6 +481,10 @@ public:
             addAndMakeVisible(*btn);
             hwButtons_[idx] = std::move(btn);
         }
+
+        bloomHost_.setInterceptsMouseClicks(false, false);
+        bloomHost_.setBounds(0, 0, 1, 1);
+        addChildComponent(bloomHost_);
     }
 
     juce::Rectangle<int> keyBounds(PanelKey key) const {
@@ -556,8 +561,16 @@ public:
             view_.keyDown[static_cast<size_t>(i)] = btn->isDown();
             view_.keyHover[static_cast<size_t>(i)] = btn->isHovered();
         }
+        faceplate::BloomPass* bloom = nullptr;
+        if (getPeer() != nullptr) {
+            bloomHost_.setVisible(true);
+            if (!bloomAttached_)
+                bloomAttached_ = bloom_.attachFbo(bloomHost_);
+            if (bloomAttached_)
+                bloom = &bloom_;
+        }
         juce::Image frame(juce::Image::ARGB, getWidth(), getHeight(), true);
-        faceplate::FaceplateFrame::composite(frame, view_, chassis_, nullptr);
+        faceplate::FaceplateFrame::composite(frame, view_, chassis_, bloom);
         g.drawImageAt(frame, 0, 0);
     }
 
@@ -568,6 +581,9 @@ public:
     std::array<std::unique_ptr<HardwareKeyButton>, 32> hwButtons_;
 
     faceplate::ChassisBake chassis_;
+    faceplate::BloomPass bloom_;
+    juce::Component bloomHost_;
+    bool bloomAttached_ = false;
     faceplate::FaceplateView view_{};
     OpenAMTX802Processor::UiSnapshot snap_{};
     bool dragHover_ = false;

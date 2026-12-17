@@ -4,8 +4,10 @@
 #include "../src/plugin/faceplate/PanelLabels.h"
 #include "../src/plugin/faceplate/ChassisBake.h"
 #include "../src/plugin/faceplate/FaceplateFrame.h"
+#include "../src/plugin/faceplate/BloomPass.h"
 #include "../src/suite/WavDragButton.h"
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <vector>
@@ -446,6 +448,84 @@ bool runVerifyUiSuite() {
         tx802::faceplate::FaceplateFrame::composite(offImg, off, lcdBake, nullptr);
         if (offImg.getPixelAt(glass.getCentreX(), glass.getCentreY()).getBrightness() >= 0.2f)
             return fail("unpowered LCD glass must stay dark");
+    }
+
+    {
+        tx802::faceplate::FaceplateView dark;
+        for (int i = 0; i < 32; ++i) dark.keyDown[static_cast<size_t>(i)] = true;
+        auto mask = tx802::faceplate::BloomPass::makeEmissive(dark, 1440, 267);
+        if (mask.getPixelAt(mask.getWidth() / 2, mask.getHeight() / 2).getAlpha() != 0)
+            return fail("held keys must not be emissive");
+
+        tx802::faceplate::FaceplateView lit;
+        lit.romLoaded = true;
+        lit.displayOn = true;
+        lit.lcd.line0[0] = 'A';
+        lit.tgLedOn[0] = true;
+        auto em = tx802::faceplate::BloomPass::makeEmissive(lit, 1440, 267);
+        const auto model = tx802::faceplate::silkPx(tx802::faceplate::SilkId::Model);
+        const int mx = model.getCentreX() * em.getWidth() / 1440;
+        const int my = model.getCentreY() * em.getHeight() / 267;
+        if (em.getPixelAt(mx, my).getAlpha() != 0)
+            return fail("TX802 wordmark must not be in the emissive mask");
+
+        juce::Image dot(juce::Image::ARGB, 32, 32, true);
+        dot.setPixelAt(16, 16, juce::Colours::white);
+        tx802::faceplate::BloomPass::kawaseCpu(dot);
+        if (dot.getPixelAt(16, 16).getBrightness() <= dot.getPixelAt(4, 4).getBrightness())
+            return fail("Kawase must spread a point into a halo");
+
+        tx802::faceplate::ChassisBake bloomBake;
+        juce::Image bloomImg(juce::Image::ARGB, 1440, 267, true);
+        tx802::faceplate::FaceplateFrame::composite(bloomImg, lit, bloomBake, nullptr);
+        const auto glass = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdGlass);
+        const auto bezel = tx802::faceplate::silkPx(tx802::faceplate::SilkId::LcdBezel);
+        auto glyphDot = [&]() {
+            const auto active = glass.reduced(4);
+            const float cellW = static_cast<float>(active.getWidth()) / 40.0f;
+            const float cellH = static_cast<float>(active.getHeight()) / 2.0f;
+            const float charW = cellW * 0.84f;
+            const float charH = cellH * 0.82f;
+            const float dotW = charW / 5.0f;
+            const float dotH = charH / 8.0f;
+            const float padX = (cellW - charW) * 0.5f;
+            const float padY = (cellH - charH) * 0.5f;
+            const auto glyph = tx802::HD44780::getGlyph(static_cast<uint8_t>('A'), {});
+            for (int py = 0; py < 8; ++py) {
+                const uint8_t bits = glyph[static_cast<size_t>(py)];
+                for (int px = 0; px < 5; ++px) {
+                    if (((bits >> (4 - px)) & 1) == 0) continue;
+                    const float dx = static_cast<float>(active.getX()) + padX + static_cast<float>(px) * dotW;
+                    const float dy = static_cast<float>(active.getY()) + padY + static_cast<float>(py) * dotH;
+                    const int x0 = static_cast<int>(std::floor(dx));
+                    const int y0 = static_cast<int>(std::floor(dy));
+                    const int x1 = std::max(x0 + 1, static_cast<int>(std::floor(dx + dotW)));
+                    const int y1 = std::max(y0 + 1, static_cast<int>(std::floor(dy + dotH)));
+                    return juce::Point<int>((x0 + x1) / 2, (y0 + y1) / 2);
+                }
+            }
+            return juce::Point<int>(glass.getCentreX(), glass.getCentreY());
+        }();
+        if (bloomImg.getPixelAt(glyphDot.x, glyphDot.y).getBrightness()
+                >= bloomImg.getPixelAt(glass.getX() + 2, glass.getY() + 2).getBrightness())
+            return fail("bloom must not turn LCD glyphs into lamps");
+        const int outsideX = bezel.getCentreX();
+        const int outsideY = std::max(0, bezel.getY() - 10);
+        if (bloomImg.getPixelAt(outsideX, outsideY).getBrightness()
+                <= bloomImg.getPixelAt(1, 1).getBrightness())
+            return fail("LCD halo must brighten the plate outside the bezel");
+
+        std::array<double, 20> samples{};
+        for (int i = 0; i < 20; ++i) {
+            juce::Image frame(juce::Image::ARGB, 1440, 267, true);
+            const double t0 = juce::Time::getMillisecondCounterHiRes();
+            tx802::faceplate::FaceplateFrame::composite(frame, lit, bloomBake, nullptr);
+            samples[static_cast<size_t>(i)] = juce::Time::getMillisecondCounterHiRes() - t0;
+        }
+        std::sort(samples.begin(), samples.end());
+        const double median = 0.5 * (samples[9] + samples[10]);
+        if (median > 16.0)
+            return fail("composite median exceeds 16 ms");
     }
 
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";
