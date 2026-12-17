@@ -749,15 +749,24 @@ void TX802Board::syncTgVoiceToSynth(int tg0to7) {
                 int lv = (std::min<int>(99, o[4 + l]) * ol) / 99;
                 sendDat(static_cast<uint8_t>(std::clamp(63 - (lv * 63) / 99, 0, 63)));
             }
-            // Frequency word (ratio mode approximation matching YM2604 log pitch)
+            // Frequency word matching YM2604 log pitch (bit 0 = 1 Fixed Hz, bit 0 = 0 Ratio)
             uint8_t mode = o[17] & 1;
             uint8_t fc = o[18] & 0x1F;
             uint8_t ff = std::min<uint8_t>(99, o[19]);
-            double ratio = (fc == 0 ? 0.5 : static_cast<double>(fc)) * (1.0 + ff / 100.0);
-            uint16_t fword = static_cast<uint16_t>(std::clamp(static_cast<int>(std::round(std::log2(std::max(0.25, ratio)) * 4096.0 + 0x232C)), 0, 0xFFFE));
-            if (mode) fword |= 1;
-            else fword &= 0xFFFE;
+            uint16_t fword = 0;
+            if (mode) {
+                double hz = std::pow(10.0, static_cast<double>(fc & 3) + static_cast<double>(ff) * 0.01);
+                double p = std::log2(hz * (131072.0 / YM2604_OPS2::NATIVE_RATE)) * 4096.0;
+                fword = static_cast<uint16_t>(std::clamp(static_cast<int>(std::round(p)), 0, 0xFFFE)) | 1u;
+            } else {
+                double ratio = (fc == 0 ? 0.5 : static_cast<double>(fc)) * (1.0 + ff / 100.0);
+                fword = static_cast<uint16_t>(std::clamp(static_cast<int>(std::round(std::log2(std::max(0.25, ratio)) * 4096.0 + 0x232C)), 0, 0xFFFE)) & 0xFFFEu;
+            }
             sendCmd(0x08); sendDat(static_cast<uint8_t>(fword >> 8)); sendDat(static_cast<uint8_t>(fword & 0xFF));
+            // Detune encoded identically to XB224 $D2F6 (det >= 7 -> det - 7, det < 7 -> ~det)
+            uint8_t det = std::min<uint8_t>(14, o[20]);
+            uint8_t detByte = (det >= 7) ? static_cast<uint8_t>(det - 7) : static_cast<uint8_t>(~det);
+            sendCmd(0x0A); sendDat(detByte);
             // Carrier / AMS / KRS
             int opNum = 6 - op; // 1..6
             bool isCar = ((cMask >> (opNum - 1)) & 1) != 0;

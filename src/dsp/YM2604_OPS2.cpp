@@ -2,27 +2,52 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 
 namespace tx802 {
 
 std::array<uint16_t, 256> YM2604_OPS2::sLogSin_{};
 std::array<uint16_t, 256> YM2604_OPS2::sExpTable_{};
-bool YM2604_OPS2::sTablesReady_ = false;
+std::array<double, 4097> YM2604_OPS2::sExp2Frac_{};
+std::array<double, 28> YM2604_OPS2::sPow2Shift_{};
+std::array<double, 64> YM2604_OPS2::sEgRateLut_{};
+std::array<double, 256> YM2604_OPS2::sPortaRateLut_{};
+std::array<double, 256> YM2604_OPS2::sPegRateLut_{};
+std::array<double, 257> YM2604_OPS2::sSin256_{};
 
 void YM2604_OPS2::initTables() {
-    if (sTablesReady_) return;
-    // Exact Yamaha 256-entry quarter-wave logsin table (256 counts = 6 dB = 1 bit shift)
-    for (int i = 0; i < 256; ++i) {
-        double s = std::sin(((i + 0.5) / 256.0) * (3.14159265358979323846 * 0.5));
-        double logVal = -std::log2(s) * 256.0;
-        sLogSin_[i] = static_cast<uint16_t>(std::round(logVal));
-    }
-    // Exact Yamaha 256-entry exp table: round((2^((255-i)/256) - 1) * 1024) -> 11-bit mantissa [1024..2047]
-    for (int i = 0; i < 256; ++i) {
-        double e = std::pow(2.0, (255 - i) / 256.0) * 1024.0;
-        sExpTable_[i] = static_cast<uint16_t>(std::round(e));
-    }
-    sTablesReady_ = true;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        constexpr double kPi = 3.14159265358979323846;
+        // Exact Yamaha 256-entry quarter-wave logsin table (256 counts = 6 dB = 1 bit shift)
+        for (int i = 0; i < 256; ++i) {
+            double s = std::sin(((i + 0.5) / 256.0) * (kPi * 0.5));
+            double logVal = -std::log2(s) * 256.0;
+            sLogSin_[i] = static_cast<uint16_t>(std::round(logVal));
+        }
+        // Exact Yamaha 256-entry exp table: round((2^((255-i)/256) - 1) * 1024) -> 11-bit mantissa [1024..2047]
+        for (int i = 0; i < 256; ++i) {
+            double e = std::pow(2.0, (255 - i) / 256.0) * 1024.0;
+            sExpTable_[i] = static_cast<uint16_t>(std::round(e));
+        }
+        for (int i = 0; i <= 4096; ++i) {
+            sExp2Frac_[i] = std::exp2(static_cast<double>(i) / 4096.0);
+        }
+        for (int i = 0; i < 28; ++i) {
+            sPow2Shift_[i] = std::ldexp(1.0, i - 4);
+        }
+        sEgRateLut_[0] = 0.0012;
+        for (int r = 1; r < 64; ++r) {
+            sEgRateLut_[r] = std::exp2((r - 44.0) * 0.25);
+        }
+        for (int r = 0; r < 256; ++r) {
+            sPortaRateLut_[r] = std::exp2((r - 180.0) / 24.0) * 2.2;
+            sPegRateLut_[r] = std::exp2((r - 160.0) / 22.0) * 1.4;
+        }
+        for (int i = 0; i <= 256; ++i) {
+            sSin256_[i] = std::sin((static_cast<double>(i) / 256.0) * (2.0 * kPi));
+        }
+    });
 }
 
 int32_t YM2604_OPS2::lookupSinExp(uint32_t phase10, int32_t atten12) {
@@ -73,7 +98,9 @@ void YM2604_OPS2::reset() {
     std::memset(tgHist_, 0, sizeof(tgHist_));
     dcPrevInL_ = dcPrevOutL_ = 0.0f;
     dcPrevInR_ = dcPrevOutR_ = 0.0f;
-    lpfL_ = lpfR_ = 0.0f;
+    recon1_.reset();
+    recon2_.reset();
+    updateReconFilterCoeffs();
     tgPeak_.fill(0.0f);
     peakL_ = peakR_ = 0.0f;
     subCpuCommands_ = 0;
@@ -106,14 +133,39 @@ void YM2604_OPS2::panicAllVoices() {
     std::memset(histR_, 0, sizeof(histR_));
     std::memset(tgHist_, 0, sizeof(tgHist_));
     dcPrevInL_ = dcPrevOutL_ = dcPrevInR_ = dcPrevOutR_ = 0.0f;
-    lpfL_ = lpfR_ = 0.0f;
+    recon1_.reset();
+    recon2_.reset();
     tgPeak_.fill(0.0f);
     peakL_ = peakR_ = 0.0f;
 }
 
+void YM2604_OPS2::updateReconFilterCoeffs() {
+    // 4th-order Butterworth low-pass at native 49,096.354 Hz to suppress imaging/folding
+    // when resampling down (e.g. 49.1 kHz -> 44.1 kHz).
+    const double fc = std::clamp(std::min(19500.0, 0.43 * hostRate_), 3000.0, NATIVE_RATE * 0.44);
+    const double w0 = 2.0 * 3.14159265358979323846 * fc / NATIVE_RATE;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    auto design = [&](Biquad& bq, double q) {
+        const double alpha = sw / (2.0 * q);
+        const double invA0 = 1.0 / (1.0 + alpha);
+        bq.b0 = static_cast<float>(((1.0 - cw) * 0.5) * invA0);
+        bq.b1 = static_cast<float>((1.0 - cw) * invA0);
+        bq.b2 = bq.b0;
+        bq.a1 = static_cast<float>((-2.0 * cw) * invA0);
+        bq.a2 = static_cast<float>((1.0 - alpha) * invA0);
+    };
+    design(recon1_, 0.541196100146197); // 1 / (2 * cos(3*pi/8))
+    design(recon2_, 1.3065629648763766); // 1 / (2 * cos(pi/8))
+}
+
 void YM2604_OPS2::setHostSampleRate(double sampleRate) {
-    if (sampleRate > 8000.0 && sampleRate <= 384000.0)
-        hostRate_ = sampleRate;
+    if (sampleRate > 8000.0 && sampleRate <= 384000.0) {
+        if (hostRate_ != sampleRate) {
+            hostRate_ = sampleRate;
+            updateReconFilterCoeffs();
+        }
+    }
 }
 
 static int commandDataLength(uint8_t cmd) {
@@ -454,21 +506,19 @@ void YM2604_OPS2::updateLfo(double& phase, double& delayEnv, double& sh, uint16_
         case 3: // Square
             raw = (phase < 0.5) ? 1.0 : -1.0;
             break;
-        case 4: // Sine
-            raw = std::sin(phase * 6.283185307179586);
+        case 4: { // Sine (256-entry linearly interpolated LUT)
+            double pos = phase * 256.0;
+            int idx = static_cast<int>(pos) & 255;
+            double frac = pos - std::floor(pos);
+            raw = sSin256_[idx] + (sSin256_[idx + 1] - sSin256_[idx]) * frac;
             break;
+        }
         case 5: // Sample & Hold
             if (oldPhase > phase) {}
             raw = sh;
             break;
     }
     outVal = raw * delayEnv;
-}
-
-// Authentic YM3609 / DX7 EG rate scale (doubles every 4 rate units across 0..63)
-static inline double egRateBase(int effRate0to63) {
-    if (effRate0to63 <= 0) return 0.0012;
-    return std::pow(2.0, (effRate0to63 - 44.0) * 0.25);
 }
 
 void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) {
@@ -495,7 +545,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         if (mtg.portaRate >= 0xFE || std::abs(v.currentPitch - v.targetPitch) < 0.5) {
             v.currentPitch = static_cast<double>(v.targetPitch);
         } else {
-            double portaSpeed = std::pow(2.0, (mtg.portaRate - 180.0) / 24.0) * 2.2;
+            double portaSpeed = sPortaRateLut_[mtg.portaRate];
             if (v.currentPitch < v.targetPitch)
                 v.currentPitch = std::min(static_cast<double>(v.targetPitch), v.currentPitch + portaSpeed);
             else
@@ -512,7 +562,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 if (st < 2) v.pegStage++;
                 else if (st == 3) v.pegStage = 4;
             } else {
-                double step = std::pow(2.0, (pr - 160.0) / 22.0) * 1.4;
+                double step = sPegRateLut_[pr];
                 if (v.pegCurrent < target) {
                     v.pegCurrent += step;
                     if (v.pegCurrent >= target) {
@@ -611,7 +661,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                     } else {
                         if (opS.envAtten > 2380.0 && targetAtten < 2380.0)
                             opS.envAtten = 2380.0;
-                        double rb = egRateBase(rate);
+                        double rb = sEgRateLut_[rate];
                         double step = rb * (0.28 + (opS.envAtten - targetAtten) * 0.0011);
                         opS.envAtten -= step;
                         if (opS.envAtten <= targetAtten) {
@@ -622,7 +672,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                     }
                 } else if (opS.envAtten < targetAtten) {
                     // Falling (increasing attenuation) — linear in dB (= exponential amplitude decay)
-                    double step = (rate >= 63) ? 4096.0 : (egRateBase(rate) * 0.34);
+                    double step = (rate >= 63) ? 4096.0 : (sEgRateLut_[rate] * 0.34);
                     opS.envAtten += step;
                     if (opS.envAtten >= targetAtten) {
                         opS.envAtten = targetAtten;
@@ -635,12 +685,12 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 }
             }
 
-            if (opP.isCarrier && opS.stage < 4 && opS.envAtten < 3800.0 && opS.noteAtten < 0xFE) {
+            if (opP.isCarrier && (opS.stage < 4 || opS.stage == 5) && opS.envAtten < 3800.0 && opS.noteAtten < 0xFE) {
                 anyCarrierAlive = true;
             }
 
             // Combine EG attenuation + per-voice note attenuation ($75: 0x04..0xFF -> 0..4096) + AMS LFO + EG Bias
-            int32_t noteAtten12 = (opS.noteAtten >= 0xFE) ? 4096 : static_cast<int32_t>(opS.noteAtten - 4) * 16;
+            int32_t noteAtten12 = (opS.noteAtten >= 0xFE) ? 4096 : std::max(0, static_cast<int32_t>(opS.noteAtten) - 4) * 16;
             // Authentic Yamaha exponential AMS depth table (AMS=1: ~5dB, AMS=2: ~11dB, AMS=3: ~25dB, up to AMS=7)
             static constexpr double kAmsScale[8] = {0.0, 220.0, 480.0, 1050.0, 1450.0, 1900.0, 2400.0, 3000.0};
             int32_t amsAtten12 = 0;
@@ -666,7 +716,13 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 opPWord = basePitch + static_cast<double>(opP.freqWord) + static_cast<double>(opP.detune) * 4.2;
                 detuneHzInc = static_cast<double>(opP.detune) * (0.14 * 16777216.0 / NATIVE_RATE);
             }
-            double incF = std::exp2(std::clamp(opPWord / 4096.0 + 7.0, -4.0, 22.8)) + detuneHzInc;
+            double x = std::clamp(opPWord * (1.0 / 4096.0) + 7.0, -4.0, 22.8);
+            int xi = static_cast<int>(std::floor(x));
+            double xf = (x - static_cast<double>(xi)) * 4096.0;
+            int idx = static_cast<int>(xf);
+            double frac = xf - static_cast<double>(idx);
+            double mant = sExp2Frac_[idx] + (sExp2Frac_[idx + 1] - sExp2Frac_[idx]) * frac;
+            double incF = mant * sPow2Shift_[xi + 4] + detuneHzInc;
             if (incF < 0.0) incF = 0.0;
             opS.phase = (opS.phase + static_cast<uint32_t>(incF)) & 0xFFFFFFu;
             opPhase10[opIdx] = (opS.phase >> 14) & 0x3FFu;
@@ -965,12 +1021,18 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
     float dcr = sr - dcPrevInR_ + 0.99935f * dcPrevOutR_;
     dcPrevInR_ = sr; dcPrevOutR_ = dcr;
 
-    // Gentle post-DAC reconstruction low-pass (~20 kHz @ 49.1 kHz native)
-    lpfL_ += 0.86f * (dcl - lpfL_);
-    lpfR_ += 0.86f * (dcr - lpfR_);
-
-    outL = lpfL_;
-    outR = lpfR_;
+    // 4th-order Butterworth post-DAC reconstruction low-pass (suppresses foldback into host band)
+    auto stepBq = [](Biquad& bq, float inL, float inR, float& oL, float& oR) {
+        oL = bq.b0 * inL + bq.z1L;
+        bq.z1L = bq.b1 * inL - bq.a1 * oL + bq.z2L;
+        bq.z2L = bq.b2 * inL - bq.a2 * oL;
+        oR = bq.b0 * inR + bq.z1R;
+        bq.z1R = bq.b1 * inR - bq.a1 * oR + bq.z2R;
+        bq.z2R = bq.b2 * inR - bq.a2 * oR;
+    };
+    float mL = 0.0f, mR = 0.0f;
+    stepBq(recon1_, dcl, dcr, mL, mR);
+    stepBq(recon2_, mL, mR, outL, outR);
 
     float al = std::abs(outL);
     float ar = std::abs(outR);
@@ -991,6 +1053,7 @@ void YM2604_OPS2::renderBlock(float* outL, float* outR, int numSamples) {
 }
 
 void YM2604_OPS2::renderBlockMulti(float* outL, float* outR, float* const tgOut[NUM_TGS], int numSamples) {
+    if (!outL || !outR || numSamples <= 0) return;
     bool anyTgOut = false;
     if (tgOut != nullptr) {
         for (int t = 0; t < NUM_TGS; ++t) {
@@ -1030,6 +1093,10 @@ void YM2604_OPS2::renderBlockMulti(float* outL, float* outR, float* const tgOut[
         }
         resamplePhase_ += ratio;
     }
+    auto flushDn = [](float& v) { if (std::abs(v) < 1.0e-24f) v = 0.0f; };
+    flushDn(dcPrevOutL_); flushDn(dcPrevOutR_);
+    flushDn(recon1_.z1L); flushDn(recon1_.z2L); flushDn(recon1_.z1R); flushDn(recon1_.z2R);
+    flushDn(recon2_.z1L); flushDn(recon2_.z2L); flushDn(recon2_.z1R); flushDn(recon2_.z2R);
 }
 
 YM2604_OPS2::Telemetry YM2604_OPS2::getTelemetry() const {
