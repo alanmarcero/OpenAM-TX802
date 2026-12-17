@@ -626,17 +626,18 @@ void TX802Board::processAudioMulti(float* outL, float* outR, float* const tgOut[
     while (offset < numSamples) {
         int n = std::min(SUB_BLOCK, numSamples - offset);
         cpuCycleAccum_ += static_cast<double>(n) * cycPerSample;
-        uint64_t targetCyc = static_cast<uint64_t>(cpuCycleAccum_);
-        cpuCycleAccum_ -= static_cast<double>(targetCyc);
+        uint64_t targetCyc = (cpuCycleAccum_ >= 1.0) ? static_cast<uint64_t>(cpuCycleAccum_) : 0ULL;
 
-        // Run CPU in fine steps so MIDI UART receives at true 31,250 bps pacing
-        uint64_t rem = targetCyc;
-        while (rem > 0) {
-            uint64_t stepCyc = std::min<uint64_t>(256, rem);
-            cpu_.runCycles(stepCyc);
-            tickMidiAndKeys(stepCyc);
-            rem -= stepCyc;
+        // Run CPU in fine steps so MIDI UART receives at true 31,250 bps pacing,
+        // carrying actual instruction overshoot debt in cpuCycleAccum_.
+        uint64_t totalRan = 0;
+        while (totalRan < targetCyc) {
+            uint64_t stepCyc = std::min<uint64_t>(256, targetCyc - totalRan);
+            uint64_t ran = cpu_.runCycles(stepCyc);
+            tickMidiAndKeys(ran);
+            totalRan += ran;
         }
+        cpuCycleAccum_ -= static_cast<double>(totalRan);
 
         float* subTg[8]{};
         if (tgOut != nullptr) {

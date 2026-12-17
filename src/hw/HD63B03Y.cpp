@@ -386,11 +386,13 @@ void HD63B03Y::cmp16(uint16_t lhs, uint16_t rhs) {
     (void)sub16(lhs, rhs);
 }
 
-void HD63B03Y::runCycles(uint64_t cycles) {
-    uint64_t target = totalCycles_ + cycles;
+uint64_t HD63B03Y::runCycles(uint64_t cycles) {
+    const uint64_t start = totalCycles_;
+    const uint64_t target = start + cycles;
     while (totalCycles_ < target) {
         step();
     }
+    return totalCycles_ - start;
 }
 
 uint32_t HD63B03Y::step() {
