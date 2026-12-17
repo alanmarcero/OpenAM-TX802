@@ -63,6 +63,8 @@ public:
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseEnter(const juce::MouseEvent&) override { hovered_ = true; repaint(); }
     void mouseExit(const juce::MouseEvent&) override { hovered_ = false; repaint(); }
+    bool isDown() const { return pressed_ || latched_; }
+    bool isHovered() const { return hovered_; }
 
 private:
     PanelKey key_;
@@ -112,6 +114,8 @@ private:
     bool bipolarCenter_ = false;
 };
 
+class StudioShelf;
+
 class OpenAMTX802Editor : public juce::AudioProcessorEditor,
                            public juce::FileDragAndDropTarget,
                            private juce::Timer {
@@ -119,9 +123,9 @@ public:
     explicit OpenAMTX802Editor(OpenAMTX802Processor& p);
     ~OpenAMTX802Editor() override;
 
-    static constexpr int kFaceplateW = 1140;
-    static constexpr int kFaceplateFullH = 608;
-    static constexpr int kFaceplateNoKbH = 476;
+    static constexpr int kFaceplateW = 1440;
+    static constexpr int kFaceplateFullH = 415;
+    static constexpr int kFaceplateNoKbH = 303;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
@@ -139,9 +143,16 @@ public:
     bool isKeyboardVisible() const { return keyboardVisible_; }
     void applyScale(float scale);
 
+    juce::Rectangle<int> panelKeyBoundsForTest(PanelKey key) const;
+    bool auditionKeyboardIsOnShelfForTest() const;
+    bool wheelsVisibleForTest() const;
+    bool toolRowVisibleForTest() const;
+
 private:
     class FaceplateComponent;
+    class RackAndShelf;
     class FmEditorOverlay;
+    friend class StudioShelf;
 
     void timerCallback() override;
     void openFileChooser();
@@ -156,7 +167,7 @@ private:
     std::unique_ptr<juce::TooltipWindow> tooltipWindow_;
     std::unique_ptr<suite::SuiteToolbar> toolbar_;
     suite::HoverInfoBar hoverBar_;
-    std::unique_ptr<FaceplateComponent> faceplate_;
+    std::unique_ptr<RackAndShelf> rack_;
 
     std::unique_ptr<suite::PatchBrowserComponent> patchBrowser_;
     std::unique_ptr<suite::ExtendedSettingsDialog> settingsDialog_;

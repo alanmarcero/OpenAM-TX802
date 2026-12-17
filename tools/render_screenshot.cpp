@@ -317,6 +317,21 @@ bool runVerifyUiSuite() {
         txEd->setOverlayMode(2); // Extended Settings
         txEd->setOverlayMode(3); // Interactive 6-Op FM Editor
         txEd->setOverlayMode(0);
+
+        if (txEd->panelKeyBoundsForTest(tx802::PanelKey::TG1)
+                != tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1))
+            return fail("TG1 must be placed from PanelGeometry");
+        if (txEd->panelKeyBoundsForTest(tx802::PanelKey::Enter).getX()
+                <= txEd->panelKeyBoundsForTest(tx802::PanelKey::Store).getRight())
+            return fail("keypad must sit to the right of STORE/COMPARE");
+        if (!txEd->auditionKeyboardIsOnShelfForTest())
+            return fail("audition keyboard must sit under the 2U plate");
+        if (!txEd->wheelsVisibleForTest())
+            return fail("pitch and mod wheels must be visible in the default layout");
+        txEd->setKeyboardVisible(false);
+        if (!txEd->toolRowVisibleForTest())
+            return fail("LOAD ROM row must stay when the keyboard is hidden");
+        txEd->setKeyboardVisible(true);
     }
 
     if (tx802::faceplate::validateLayout().isNotEmpty())

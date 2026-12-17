@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#include "StudioShelf.h"
+#include "faceplate/FaceplateView.h"
+#include "faceplate/PanelGeometry.h"
 #include <algorithm>
 #include <cmath>
 
@@ -571,59 +574,6 @@ public:
         lcd_.setTooltip("Live 2x40 HD44780 LCD driven by TX802 XB224 ROM. Scroll mouse wheel for +1/-1.");
         addAndMakeVisible(lcd_);
 
-        algDisplay_.setTitle("6-Operator FM Topology Display");
-        algDisplay_.setTooltip("Live 6-operator FM Algorithm topology & operator levels (click FM EDIT to customize).");
-        addAndMakeVisible(algDisplay_);
-
-        miniKeyboard_.onNoteEvent = [this](int note, bool isOn, int vel) {
-            processor_.sendVirtualMidiNote(note, isOn, vel);
-        };
-        miniKeyboard_.setTitle("On-Screen Audition Keyboard");
-        miniKeyboard_.setTooltip("Playable 4-octave audition keyboard (drag for glissando; lower click = higher velocity).");
-        addAndMakeVisible(miniKeyboard_);
-
-        auto styleToolBtn = [](juce::TextButton& b, uint32_t bg, uint32_t pipAccent, const juce::String& tip) {
-            b.setColour(juce::TextButton::buttonColourId,   juce::Colour(bg));
-            b.setColour(juce::TextButton::buttonOnColourId, juce::Colour(pipAccent));
-            b.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xFFEAF2F4));
-            b.setTooltip(tip);
-            b.setTitle(b.getButtonText());
-            b.setWantsKeyboardFocus(false);
-        };
-
-        styleToolBtn(prevPerfBtn_, 0xFF20282D, 0x00000000, "Previous Performance (-1)");
-        styleToolBtn(nextPerfBtn_, 0xFF20282D, 0x00000000, "Next Performance (+1)");
-        prevPerfBtn_.onClick = [this] {
-            int cur = static_cast<int>(snap_.currentPerf);
-            processor_.selectPerformance((cur + 63) % 64);
-            owner_.refreshFromProcessor();
-        };
-        nextPerfBtn_.onClick = [this] {
-            int cur = static_cast<int>(snap_.currentPerf);
-            processor_.selectPerformance((cur + 1) % 64);
-            owner_.refreshFromProcessor();
-        };
-        addAndMakeVisible(prevPerfBtn_);
-        addAndMakeVisible(nextPerfBtn_);
-
-        perfSelector_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF0C1215));
-        perfSelector_.setColour(juce::ComboBox::outlineColourId,    juce::Colour(0xFF2D3E46));
-        perfSelector_.setColour(juce::ComboBox::textColourId,       juce::Colour(0xFFE2F6F0));
-        perfSelector_.setColour(juce::ComboBox::arrowColourId,      juce::Colour(0xFF3EE0B0));
-        perfSelector_.setTitle("Performance Selector");
-        perfSelector_.setTooltip("Quick-select any of the 64 Internal Performances (routes through real TX802 keypad).");
-        perfSelector_.setWantsKeyboardFocus(false);
-        populatePerformanceMenu();
-        perfSelector_.onChange = [this] {
-            if (suppressPerfCombo_) return;
-            int id = perfSelector_.getSelectedId();
-            if (id >= 1 && id <= 64) {
-                processor_.selectPerformance(id - 1);
-                owner_.refreshFromProcessor();
-            }
-        };
-        addAndMakeVisible(perfSelector_);
-
         struct KeyDef { PanelKey k; const char* lbl; const char* sub; uint32_t base; uint32_t acc; const char* tip; };
         const KeyDef defs[32] = {
             {PanelKey::Key0, "0", "", 0xFF20262A, 0xFF6B808C, "Keypad 0 (Right-click to latch)"},
@@ -671,95 +621,16 @@ public:
             addAndMakeVisible(*btn);
             hwButtons_[idx] = std::move(btn);
         }
-
-        styleToolBtn(loadRomBtn_,    0xFF1E2930, 0xFF56C2F0, "Load TX802 XB224 ROM (.bin / .zip), IC7/IC10 Data ROM, or DX7/TX802 SysEx (.syx)");
-        styleToolBtn(testChordBtn_,  0xFF1B2B26, 0xFF3CE0AC, "Audition a 4-note Cmaj7 chord through the TX802 MIDI UART");
-        styleToolBtn(panicBtn_,      0xFF2D1E22, 0xFFF05A68, "MIDI Panic: All Sound Off on Ch 1-16 & release any latched keys");
-        styleToolBtn(diagBtn_,       0xFF2C241B, 0xFFF0A842, "Boot Yamaha TX802 holding 8+9 into TEST V1.5 17-JUN-88 hardware diagnostics");
-        styleToolBtn(rebootBtn_,     0xFF22282C, 0xFF9EB0BA, "Power-cycle reset of the emulated HD63B03Y motherboard");
-        styleToolBtn(clearLatchBtn_, 0xFF362A18, 0xFFFFC252, "Release all right-click latched hardware keys");
-        styleToolBtn(fmEditBtn_,     0xFF172C28, 0xFF42F0BE, "Open Interactive 6-Operator FM Voice, Operator Copy/Swap & TG Trim Editor");
-
-        loadRomBtn_.onClick    = [this] { owner_.openFileChooser(); };
-        testChordBtn_.onClick  = [this] { processor_.triggerTestChord(); };
-        panicBtn_.onClick      = [this] { miniKeyboard_.clearAllNotes(); processor_.midiPanic(); owner_.refreshFromProcessor(); };
-        diagBtn_.onClick       = [this] { processor_.reboot(true); owner_.refreshFromProcessor(); };
-        rebootBtn_.onClick     = [this] { processor_.reboot(false); owner_.refreshFromProcessor(); };
-        clearLatchBtn_.onClick = [this] { processor_.clearLatchedKeys(); owner_.refreshFromProcessor(); };
-        fmEditBtn_.onClick     = [this] { owner_.setOverlayMode(3); };
-
-        addAndMakeVisible(loadRomBtn_);
-        addAndMakeVisible(testChordBtn_);
-        addAndMakeVisible(panicBtn_);
-        addAndMakeVisible(diagBtn_);
-        addAndMakeVisible(rebootBtn_);
-        addAndMakeVisible(clearLatchBtn_);
-        addAndMakeVisible(fmEditBtn_);
-        clearLatchBtn_.setVisible(false);
-
-        dacToggle_.setTitle("PCM54HP 16-Bit DAC");
-        dacToggle_.setTooltip("Toggle authentic Burr-Brown PCM54HP 16-bit integer DAC quantization vs 32-bit clean output (right-click for Lock/CC)");
-        dacToggle_.setWantsKeyboardFocus(false);
-        dacToggle_.addMouseListener(this, false);
-        addAndMakeVisible(dacToggle_);
-
-        masterGainKnob_.onRightClick = [this] { processor_.midiCc().showMenu("masterGain", masterGainKnob_); };
-        masterGainKnob_.onHoverChanged = [this](bool h) {
-            if (h) owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)");
-            else owner_.hoverBar_.clearInfo();
-        };
-        masterGainKnob_.onDragEnd = [this] { processor_.pushUndoSnapshot(); };
-        addAndMakeVisible(masterGainKnob_);
-
-        stereoWidthKnob_.onRightClick = [this] { processor_.midiCc().showMenu("stereoWidth", stereoWidthKnob_); };
-        stereoWidthKnob_.onHoverChanged = [this](bool h) {
-            if (h) owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)");
-            else owner_.hoverBar_.clearInfo();
-        };
-        stereoWidthKnob_.onDragEnd = [this] { processor_.pushUndoSnapshot(); };
-        addAndMakeVisible(stereoWidthKnob_);
-
-        pitchWheel_.setTitle("Pitch Bend Wheel");
-        pitchWheel_.setTooltip("Pitch Bend Wheel (spring-returns to center on release)");
-        pitchWheel_.setRange(0.0, 16383.0, 1.0);
-        pitchWheel_.setValue(8192.0, juce::dontSendNotification);
-        pitchWheel_.onValueChange = [this] { processor_.sendVirtualPitchBend(static_cast<int>(pitchWheel_.getValue())); };
-        pitchWheel_.onDragEnd = [this] { pitchWheel_.setValue(8192.0, juce::sendNotificationSync); };
-        addAndMakeVisible(pitchWheel_);
-
-        modWheel_.setTitle("Modulation Wheel");
-        modWheel_.setTooltip("Modulation Wheel (MIDI CC 1 -> TX802 LFO Pitch/Amp/EG modulation; double-click to reset)");
-        modWheel_.setRange(0.0, 127.0, 1.0);
-        modWheel_.setValue(0.0, juce::dontSendNotification);
-        modWheel_.onValueChange = [this] { processor_.sendVirtualModWheel(static_cast<int>(modWheel_.getValue())); };
-        addAndMakeVisible(modWheel_);
-
-        gainAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            processor_.apvts(), "masterGain", masterGainKnob_);
-        widthAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            processor_.apvts(), "stereoWidth", stereoWidthKnob_);
-        dacAttach_ = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
-            processor_.apvts(), "authenticDac", dacToggle_);
     }
 
-    void mouseDown(const juce::MouseEvent& e) override {
-        if (e.eventComponent == &dacToggle_ && (e.mods.isRightButtonDown() || e.mods.isAltDown())) {
-            processor_.midiCc().showMenu("authenticDac", dacToggle_);
-        }
-    }
-
-    void setScrollWheelEnabled(bool en) {
-        masterGainKnob_.setScrollWheelEnabled(en);
-        stereoWidthKnob_.setScrollWheelEnabled(en);
-        pitchWheel_.setScrollWheelEnabled(en);
-        modWheel_.setScrollWheelEnabled(en);
+    juce::Rectangle<int> keyBounds(PanelKey key) const {
+        const auto idx = static_cast<size_t>(key);
+        if (idx >= hwButtons_.size() || !hwButtons_[idx]) return {};
+        return hwButtons_[idx]->getBounds();
     }
 
     void setKeyboardVisible(bool vis) {
         kbVisible_ = vis;
-        pitchWheel_.setVisible(vis);
-        modWheel_.setVisible(vis);
-        miniKeyboard_.setVisible(vis);
         repaint();
     }
 
@@ -768,31 +639,15 @@ public:
         repaint();
     }
 
-    void setBlinkPhase(bool hi) { lcd_.setBlinkPhase(hi); }
-    void clearKeyboardNotes() { miniKeyboard_.clearAllNotes(); }
-    void setExternalNoteHighlight(int note, bool on) { miniKeyboard_.setExternalNoteHighlight(note, on); }
-
-    void populatePerformanceMenu() {
-        suppressPerfCombo_ = true;
-        perfSelector_.clear(juce::dontSendNotification);
-        auto names = processor_.getAllPerformanceNames();
-        for (int i = 0; i < names.size(); ++i)
-            perfSelector_.addItem(names[i], i + 1);
-        suppressPerfCombo_ = false;
+    void setBlinkPhase(bool hi) {
+        blinkHigh_ = hi;
+        lcd_.setBlinkPhase(hi);
+        view_.blinkHigh = hi;
     }
 
     void updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& snap, const juce::String& statusBanner) {
         snap_ = snap;
         lcd_.setSnapshot(snap_.lcd, snap_.romLoaded, statusBanner);
-        algDisplay_.setVoiceInfo(snap_.voiceInspector, snap_.selectedTg, snap_.romLoaded);
-        miniKeyboard_.syncActiveNotes(snap_.activeNotes);
-
-        suppressPerfCombo_ = true;
-        if (perfSelector_.getSelectedId() != static_cast<int>(snap_.currentPerf) + 1)
-            perfSelector_.setSelectedId(static_cast<int>(snap_.currentPerf) + 1, juce::dontSendNotification);
-        suppressPerfCombo_ = false;
-
-        clearLatchBtn_.setVisible(processor_.hasAnyLatchedKey());
 
         for (int i = 0; i < 32; ++i) {
             if (!hwButtons_[static_cast<size_t>(i)]) continue;
@@ -807,58 +662,33 @@ public:
             btn->setTgTelemetry(t, snap_.tgs[static_cast<size_t>(t)], toI, toII);
             btn->setActiveGlow(snap_.romLoaded && snap_.selectedTg == t);
         }
+
+        view_.romLoaded = snap_.romLoaded;
+        view_.displayOn = snap_.lcd.displayOn;
+        view_.blinkHigh = blinkHigh_;
+        view_.dragHover = dragHover_;
+        view_.cartInserted = false;
+        view_.lcd = snap_.lcd;
+        for (int i = 0; i < 8; ++i)
+            view_.tgLedOn[static_cast<size_t>(i)] = snap_.tgs[static_cast<size_t>(i)].led
+                || snap_.tgs[static_cast<size_t>(i)].activeVoices > 0;
+        for (int i = 0; i < 32; ++i) {
+            const auto& btn = hwButtons_[static_cast<size_t>(i)];
+            view_.keyDown[static_cast<size_t>(i)] = btn && btn->isDown();
+            view_.keyHover[static_cast<size_t>(i)] = btn && btn->isHovered();
+        }
+        view_.unpoweredLcdLine0 = "NO TX802 XB224 ROM LOADED";
+        view_.unpoweredLcdLine1 = statusBanner.isNotEmpty()
+            ? statusBanner
+            : "Click LOAD ROM / SYX or drop Yamaha TX802 v1.5 .bin / .zip here";
         repaint();
     }
 
     void resized() override {
         if (!hwButtons_[0]) return;
-
-        masterGainKnob_.setBounds(956, 12, 64, 54);
-        stereoWidthKnob_.setBounds(1028, 12, 64, 54);
-
-        prevPerfBtn_.setBounds(44, 78, 26, 26);
-        perfSelector_.setBounds(74, 78, 284, 26);
-        nextPerfBtn_.setBounds(362, 78, 26, 26);
-
-        loadRomBtn_.setBounds(400, 78, 114, 26);
-        testChordBtn_.setBounds(520, 78, 68, 26);
-        panicBtn_.setBounds(594, 78, 64, 26);
-        diagBtn_.setBounds(664, 78, 76, 26);
-        rebootBtn_.setBounds(746, 78, 68, 26);
-        dacToggle_.setBounds(822, 78, 134, 26);
-        clearLatchBtn_.setBounds(960, 78, 62, 26);
-        fmEditBtn_.setBounds(1026, 78, 70, 26);
-
-        lcd_.setBounds(50, 120, 684, 100);
-        algDisplay_.setBounds(745, 120, 345, 100);
-
-        int tgX = 44, tgY = 252, tgW = 81, tgH = 74, tgGap = 6;
-        for (int t = 0; t < 8; ++t)
-            hwButtons_[static_cast<size_t>(24 + t)]->setBounds(tgX + t * (tgW + tgGap), tgY, tgW, tgH);
-
-        const PanelKey modeGrid[2][4] = {
-            {PanelKey::PerfSelect, PanelKey::VoiceSelect, PanelKey::SystemSetup, PanelKey::Utility},
-            {PanelKey::PerfEdit,   PanelKey::VoiceEdit1,  PanelKey::VoiceEdit2,  PanelKey::Store}
-        };
-        int mX = 44, mY = 352, mW = 167, mH = 53, mGapX = 7, mGapY = 8;
-        for (int r = 0; r < 2; ++r)
-            for (int c = 0; c < 4; ++c)
-                hwButtons_[static_cast<size_t>(modeGrid[r][c])]->setBounds(mX + c * (mW + mGapX), mY + r * (mH + mGapY), mW, mH);
-
-        const PanelKey padGrid[4][4] = {
-            {PanelKey::Key7, PanelKey::Key8, PanelKey::Key9, PanelKey::Minus},
-            {PanelKey::Key4, PanelKey::Key5, PanelKey::Key6, PanelKey::YesInc},
-            {PanelKey::Key1, PanelKey::Key2, PanelKey::Key3, PanelKey::NoDec},
-            {PanelKey::Key0, PanelKey::CursorLeft, PanelKey::CursorRight, PanelKey::Enter}
-        };
-        int kX = 751, kY = 252, kW = 81, kH = 49, kGapX = 5, kGapY = 6;
-        for (int r = 0; r < 4; ++r)
-            for (int c = 0; c < 4; ++c)
-                hwButtons_[static_cast<size_t>(padGrid[r][c])]->setBounds(kX + c * (kW + kGapX), kY + r * (kH + kGapY), kW, kH);
-
-        pitchWheel_.setBounds(52, 486, 24, 83);
-        modWheel_.setBounds(84, 486, 24, 83);
-        miniKeyboard_.setBounds(118, 486, 972, 94);
+        lcd_.setBounds(faceplate::silkPx(faceplate::SilkId::LcdGlass));
+        for (int i = 0; i < 32; ++i)
+            hwButtons_[static_cast<size_t>(i)]->setBounds(faceplate::panelKeyPx(static_cast<PanelKey>(i)));
     }
 
     void paint(juce::Graphics& g) override {
@@ -1150,36 +980,62 @@ private:
     OpenAMTX802Editor& owner_;
 
     LcdComponent lcd_;
-    AlgorithmDisplay algDisplay_;
-    MiniKeyboard miniKeyboard_;
     std::array<std::unique_ptr<HardwareKeyButton>, 32> hwButtons_;
 
-    juce::TextButton prevPerfBtn_{"<"};
-    juce::ComboBox perfSelector_;
-    juce::TextButton nextPerfBtn_{">"};
-
-    juce::TextButton loadRomBtn_{"LOAD ROM / SYX"};
-    juce::TextButton testChordBtn_{"CHORD"};
-    juce::TextButton panicBtn_{"PANIC"};
-    juce::TextButton diagBtn_{"DIAG 8+9"};
-    juce::TextButton rebootBtn_{"REBOOT"};
-    juce::TextButton clearLatchBtn_{"UNLATCH"};
-    juce::TextButton fmEditBtn_{"FM EDIT"};
-    juce::ToggleButton dacToggle_{"PCM54HP 16-BIT"};
-
-    PrecisionKnob masterGainKnob_{"VOLUME", "%", 1.0};
-    PrecisionKnob stereoWidthKnob_{"WIDTH", "%", 1.0};
-    HardwareWheel pitchWheel_{juce::Colour(0xFF3FE0B0), true};
-    HardwareWheel modWheel_{juce::Colour(0xFFF0A642), false};
-
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> gainAttach_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> widthAttach_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dacAttach_;
-
+    faceplate::FaceplateView view_{};
     OpenAMTX802Processor::UiSnapshot snap_{};
     bool kbVisible_ = true;
     bool dragHover_ = false;
-    bool suppressPerfCombo_ = false;
+    bool blinkHigh_ = false;
+};
+
+class OpenAMTX802Editor::RackAndShelf : public juce::Component {
+public:
+    RackAndShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
+        : plate_(proc, owner), shelf_(proc, owner)
+    {
+        addAndMakeVisible(plate_);
+        addAndMakeVisible(shelf_);
+    }
+
+    void resized() override {
+        plate_.setBounds(0, 0, faceplate::kRackPxW, faceplate::kRackPxH);
+        shelf_.setBounds(0, faceplate::kRackPxH, getWidth(), std::max(0, getHeight() - faceplate::kRackPxH));
+    }
+
+    void setKeyboardVisible(bool vis) {
+        plate_.setKeyboardVisible(vis);
+        shelf_.setKeyboardVisible(vis);
+    }
+    void setDragHover(bool h) { plate_.setDragHover(h); }
+    void setBlinkPhase(bool hi) { plate_.setBlinkPhase(hi); }
+    void clearKeyboardNotes() { shelf_.clearKeyboardNotes(); }
+    void setExternalNoteHighlight(int note, bool on) { shelf_.setExternalNoteHighlight(note, on); }
+    void populatePerformanceMenu() { shelf_.populatePerformanceMenu(); }
+    void setScrollWheelEnabled(bool en) { shelf_.setScrollWheelEnabled(en); }
+    void updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& snap, const juce::String& status) {
+        plate_.updateFromSnapshot(snap, status);
+        shelf_.updateFromSnapshot(snap);
+    }
+
+    juce::Rectangle<int> keyBounds(PanelKey key) const { return plate_.keyBounds(key); }
+    bool auditionKeyboardOnShelf() const {
+        auto& kb = shelf_.miniKeyboard();
+        return kb.isVisible() && kb.getHeight() > 0 && kb.getParentComponent() == &shelf_;
+    }
+    bool wheelsVisible() const {
+        auto& pitch = shelf_.pitchWheel();
+        auto& mod = shelf_.modWheel();
+        return pitch.isVisible() && mod.isVisible() && pitch.getWidth() >= 16 && mod.getWidth() >= 16;
+    }
+    bool toolRowVisible() const {
+        auto& btn = shelf_.loadRomButton();
+        return btn.isVisible() && btn.getHeight() > 0 && btn.getParentComponent() == &shelf_;
+    }
+
+private:
+    FaceplateComponent plate_;
+    StudioShelf shelf_;
 };
 
 // ============================================================================
@@ -1496,7 +1352,7 @@ OpenAMTX802Editor::OpenAMTX802Editor(OpenAMTX802Processor& p)
     cb.onSelectAb = [this](int slot) { processor_.selectAbSlot(slot); refreshFromProcessor(); };
     cb.onCopyAb = [this] { processor_.copyActiveAbToOther(); };
     cb.onPanic = [this] {
-        if (faceplate_) faceplate_->clearKeyboardNotes();
+        if (rack_) rack_->clearKeyboardNotes();
         processor_.midiPanic();
         refreshFromProcessor();
     };
@@ -1529,9 +1385,9 @@ OpenAMTX802Editor::OpenAMTX802Editor(OpenAMTX802Processor& p)
     toolbar_ = std::make_unique<suite::SuiteToolbar>(std::move(cb), false, true, true);
     addAndMakeVisible(*toolbar_);
 
-    faceplate_ = std::make_unique<FaceplateComponent>(processor_, *this);
-    faceplate_->setKeyboardVisible(keyboardVisible_);
-    addAndMakeVisible(*faceplate_);
+    rack_ = std::make_unique<RackAndShelf>(processor_, *this);
+    rack_->setKeyboardVisible(keyboardVisible_);
+    addAndMakeVisible(*rack_);
 
     addAndMakeVisible(hoverBar_);
     hoverBar_.setVisible(hoverBarVisible_);
@@ -1571,7 +1427,7 @@ void OpenAMTX802Editor::updateAspectConstraints() {
 void OpenAMTX802Editor::setKeyboardVisible(bool visible) {
     if (keyboardVisible_ == visible) return;
     keyboardVisible_ = visible;
-    if (faceplate_) faceplate_->setKeyboardVisible(visible);
+    if (rack_) rack_->setKeyboardVisible(visible);
     if (toolbar_) toolbar_->setKeyboardVisibleState(visible);
 
     auto s = processor_.extendedSettings();
@@ -1620,7 +1476,7 @@ void OpenAMTX802Editor::updateThemeAndSettings() {
     hoverBarVisible_ = s.hoverBarEnabled;
     hoverBar_.setVisible(hoverBarVisible_);
     setWantsKeyboardFocus(s.qwertyCaptureEnabled);
-    if (faceplate_) faceplate_->setScrollWheelEnabled(s.scrollWheelEnabled);
+    if (rack_) rack_->setScrollWheelEnabled(s.scrollWheelEnabled);
     if (s.tooltipsEnabled && !tooltipWindow_)
         tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 450);
     else if (!s.tooltipsEnabled)
@@ -1750,7 +1606,7 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
 }
 
 void OpenAMTX802Editor::populatePerformanceMenu() {
-    if (faceplate_) faceplate_->populatePerformanceMenu();
+    if (rack_) rack_->populatePerformanceMenu();
 }
 
 void OpenAMTX802Editor::openFileChooser() {
@@ -1783,15 +1639,15 @@ bool OpenAMTX802Editor::isInterestedInFileDrag(const juce::StringArray& files) {
 }
 
 void OpenAMTX802Editor::fileDragEnter(const juce::StringArray&, int, int) {
-    if (faceplate_) faceplate_->setDragHover(true);
+    if (rack_) rack_->setDragHover(true);
 }
 
 void OpenAMTX802Editor::fileDragExit(const juce::StringArray&) {
-    if (faceplate_) faceplate_->setDragHover(false);
+    if (rack_) rack_->setDragHover(false);
 }
 
 void OpenAMTX802Editor::filesDropped(const juce::StringArray& files, int, int) {
-    if (faceplate_) faceplate_->setDragHover(false);
+    if (rack_) rack_->setDragHover(false);
     for (const auto& f : files) {
         juce::String msg;
         processor_.loadFileFromDisk(juce::File(f), msg);
@@ -1810,7 +1666,7 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
     }
     if (key == juce::KeyPress::escapeKey) {
         if (activeOverlay_ != 0) { setOverlayMode(0); return true; }
-        if (faceplate_) faceplate_->clearKeyboardNotes();
+        if (rack_) rack_->clearKeyboardNotes();
         processor_.midiPanic();
         return true;
     }
@@ -1833,7 +1689,7 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
     int note = qwertyKeyToMidiNote(c);
     if (note >= 0 && !qwertyNotesDown_[static_cast<size_t>(note)]) {
         qwertyNotesDown_[static_cast<size_t>(note)] = true;
-        if (faceplate_) faceplate_->setExternalNoteHighlight(note, true);
+        if (rack_) rack_->setExternalNoteHighlight(note, true);
         processor_.sendVirtualMidiNote(note, true, 108);
         return true;
     }
@@ -1850,7 +1706,7 @@ bool OpenAMTX802Editor::keyStateChanged(bool) {
         int note = qwertyKeyToMidiNote(kc);
         if (note >= 0 && qwertyNotesDown_[static_cast<size_t>(note)] && !juce::KeyPress::isKeyCurrentlyDown(kc)) {
             qwertyNotesDown_[static_cast<size_t>(note)] = false;
-            if (faceplate_) faceplate_->setExternalNoteHighlight(note, false);
+            if (rack_) rack_->setExternalNoteHighlight(note, false);
             processor_.sendVirtualMidiNote(note, false, 0);
         }
     }
@@ -1859,13 +1715,13 @@ bool OpenAMTX802Editor::keyStateChanged(bool) {
 
 void OpenAMTX802Editor::timerCallback() {
     ++blinkTicks_;
-    if (faceplate_) faceplate_->setBlinkPhase((blinkTicks_ / 12) % 2 == 0);
+    if (rack_) rack_->setBlinkPhase((blinkTicks_ / 12) % 2 == 0);
     refreshFromProcessor();
 }
 
 void OpenAMTX802Editor::refreshFromProcessor() {
     snap_ = processor_.getUiSnapshot();
-    if (faceplate_) faceplate_->updateFromSnapshot(snap_, statusBanner_);
+    if (rack_) rack_->updateFromSnapshot(snap_, statusBanner_);
     if (toolbar_) {
         const auto& ext = processor_.extendedSettings();
         toolbar_->setPatchDisplay(processor_.currentPatchDisplayName(), processor_.isPatchDirty());
@@ -1876,6 +1732,22 @@ void OpenAMTX802Editor::refreshFromProcessor() {
         toolbar_->updateTelemetry(snap_.peakL, snap_.peakR, snap_.grDb, snap_.clipped,
                                   snap_.totalActiveVoices, snap_.cpuPct);
     }
+}
+
+juce::Rectangle<int> OpenAMTX802Editor::panelKeyBoundsForTest(PanelKey key) const {
+    return rack_ ? rack_->keyBounds(key) : juce::Rectangle<int>{};
+}
+
+bool OpenAMTX802Editor::auditionKeyboardIsOnShelfForTest() const {
+    return rack_ && rack_->auditionKeyboardOnShelf();
+}
+
+bool OpenAMTX802Editor::wheelsVisibleForTest() const {
+    return rack_ && rack_->wheelsVisible();
+}
+
+bool OpenAMTX802Editor::toolRowVisibleForTest() const {
+    return rack_ && rack_->toolRowVisible();
 }
 
 void OpenAMTX802Editor::paint(juce::Graphics& g) {
@@ -1890,16 +1762,16 @@ void OpenAMTX802Editor::resized() {
     if (toolbar_) toolbar_->setBounds(b.removeFromTop(topH));
     if (hoverBarVisible_) hoverBar_.setBounds(b.removeFromBottom(botH));
 
-    if (faceplate_) {
+    if (rack_) {
         const int fpH = keyboardVisible_ ? kFaceplateFullH : kFaceplateNoKbH;
         const float sx = static_cast<float>(b.getWidth()) / static_cast<float>(kFaceplateW);
         const float sy = static_cast<float>(b.getHeight()) / static_cast<float>(fpH);
         const float sc = std::min(sx, sy);
-        faceplate_->setTransform(juce::AffineTransform());
-        faceplate_->setBounds(0, 0, kFaceplateW, fpH);
+        rack_->setTransform(juce::AffineTransform());
+        rack_->setBounds(0, 0, kFaceplateW, fpH);
         const float dx = static_cast<float>(b.getX()) + (static_cast<float>(b.getWidth()) - static_cast<float>(kFaceplateW) * sc) * 0.5f;
         const float dy = static_cast<float>(b.getY()) + (static_cast<float>(b.getHeight()) - static_cast<float>(fpH) * sc) * 0.5f;
-        faceplate_->setTransform(juce::AffineTransform::scale(sc).translated(dx, dy));
+        rack_->setTransform(juce::AffineTransform::scale(sc).translated(dx, dy));
     }
 
     const auto overlayBounds = b.reduced(16, 10);
