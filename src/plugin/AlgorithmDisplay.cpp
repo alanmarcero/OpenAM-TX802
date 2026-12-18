@@ -84,6 +84,8 @@ void AlgorithmDisplay::paint(juce::Graphics& g) {
     auto b = getLocalBounds().toFloat();
     g.setColour(paper);
     g.fillRect(b);
+    g.setColour(juce::Colour(0xFF2A2824));
+    g.drawRect(b.reduced(0.5f), 1.0f);
 
     if (!romLoaded_) {
         g.setColour(ink);

@@ -41,10 +41,10 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     addAndMakeVisible(prevPerfBtn_);
     addAndMakeVisible(nextPerfBtn_);
 
-    perfSelector_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF0C1215));
-    perfSelector_.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xFF2D3E46));
-    perfSelector_.setColour(juce::ComboBox::textColourId, juce::Colour(0xFFE2F6F0));
-    perfSelector_.setColour(juce::ComboBox::arrowColourId, juce::Colour(0xFF3EE0B0));
+    perfSelector_.setColour(juce::ComboBox::backgroundColourId, juce::Colour(0xFF161618));
+    perfSelector_.setColour(juce::ComboBox::outlineColourId, juce::Colour(0xFF2A2A2E));
+    perfSelector_.setColour(juce::ComboBox::textColourId, juce::Colour(0xFFE8E6E2));
+    perfSelector_.setColour(juce::ComboBox::arrowColourId, juce::Colour(0xFFE8E6E2));
     perfSelector_.setTitle("Performance Selector");
     perfSelector_.setTooltip("Quick-select any of the 64 Internal Performances (routes through real TX802 keypad).");
     perfSelector_.setWantsKeyboardFocus(false);
@@ -179,16 +179,33 @@ void StudioShelf::updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& sna
 }
 
 void StudioShelf::paint(juce::Graphics& g) {
+    juce::ColourGradient plate(juce::Colour(0xFF18181A), 0.0f, 0.0f,
+                               juce::Colour(0xFF0C0C0E), 0.0f, static_cast<float>(getHeight()), false);
+    g.setGradientFill(plate);
+    g.fillAll();
+    g.setColour(juce::Colour(0xFF323234));
+    g.fillRect(0, 0, getWidth(), 1);
+    g.setColour(juce::Colour(0xFF050506));
+    g.fillRect(0, 34, getWidth(), 2);
+
     if (!kbVisible_) return;
     auto bed = getLocalBounds().withTrimmedTop(36);
-    g.setColour(juce::Colour(0xFF1C1C1C));
-    g.fillRect(bed.withWidth(100));
-    g.setColour(juce::Colours::black.withAlpha(0.60f));
-    g.fillRect(bed.withWidth(100).reduced(10, 8));
+    auto slot = bed.withWidth(100).reduced(8, 6).toFloat();
+    g.setColour(juce::Colour(0xFF060607));
+    g.fillRoundedRectangle(slot, 4.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillRect(slot.getX(), slot.getY(), slot.getWidth(), 5.0f);
+
+    auto card = algDisplay_.getBounds().toFloat().translated(1.5f, 2.5f);
+    g.setColour(juce::Colours::black.withAlpha(0.42f));
+    g.fillRoundedRectangle(card, 2.0f);
+
     g.setColour(juce::Colour(faceplate::kSilkWhite));
-    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
-    auto pitchLabel = pitchWheel_.getBounds().withY(bed.getBottom() - 12).withHeight(11);
-    auto modLabel = modWheel_.getBounds().withY(bed.getBottom() - 12).withHeight(11);
+    auto labelFont = juce::Font(juce::FontOptions("Helvetica Neue", 8.5f, juce::Font::bold));
+    labelFont.setExtraKerningFactor(0.08f);
+    g.setFont(labelFont);
+    auto pitchLabel = pitchWheel_.getBounds().withY(bed.getBottom() - 13).withHeight(12);
+    auto modLabel = modWheel_.getBounds().withY(bed.getBottom() - 13).withHeight(12);
     g.drawFittedText("PITCH", pitchLabel, juce::Justification::centred, 1);
     g.drawFittedText("MOD", modLabel, juce::Justification::centred, 1);
 }
@@ -216,8 +233,8 @@ void StudioShelf::resized() {
     auto bed = getLocalBounds().withTrimmedTop(36);
     if (bed.getHeight() <= 0)
         return;
-    pitchWheel_.setBounds(bed.getX() + 16, bed.getY() + 12, 28, std::max(16, bed.getHeight() - 24));
-    modWheel_.setBounds(bed.getX() + 52, bed.getY() + 12, 28, std::max(16, bed.getHeight() - 24));
+    pitchWheel_.setBounds(bed.getX() + 16, bed.getY() + 8, 24, std::max(16, bed.getHeight() - 28));
+    modWheel_.setBounds(bed.getX() + 48, bed.getY() + 8, 24, std::max(16, bed.getHeight() - 28));
     algDisplay_.setBounds(bed.getRight() - 220, bed.getY() + 8, 208, std::max(16, bed.getHeight() - 16));
     const int kbX = bed.getX() + 96;
     const int kbW = std::max(16, algDisplay_.getX() - 8 - kbX);

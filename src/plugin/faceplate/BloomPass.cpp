@@ -182,8 +182,8 @@ juce::Image BloomPass::makeEmissive(const FaceplateView& view, int targetW, int 
     for (bool on : view.tgLedOn) anyLed = anyLed || on;
     if (!lcd && !anyLed) return img;
 
-    const float sx = static_cast<float>(w) / static_cast<float>(safeW);
-    const float sy = static_cast<float>(h) / static_cast<float>(safeH);
+    const float sx = static_cast<float>(w) / static_cast<float>(kRackPxW);
+    const float sy = static_cast<float>(h) / static_cast<float>(kRackPxH);
     juce::Graphics g(img);
     auto scaled = [&](juce::Rectangle<int> r) {
         return juce::Rectangle<float>(static_cast<float>(r.getX()) * sx,
@@ -191,14 +191,20 @@ juce::Image BloomPass::makeEmissive(const FaceplateView& view, int targetW, int 
                                       static_cast<float>(r.getWidth()) * sx,
                                       static_cast<float>(r.getHeight()) * sy);
     };
+    auto emit = [](juce::Colour c, float gain) {
+        const float peak = std::max(0.01f, std::max(c.getFloatRed(), std::max(c.getFloatGreen(), c.getFloatBlue())));
+        const float s = gain / peak;
+        return juce::Colour::fromFloatRGBA(std::min(1.0f, c.getFloatRed() * s),
+                                           std::min(1.0f, c.getFloatGreen() * s),
+                                           std::min(1.0f, c.getFloatBlue() * s),
+                                           1.0f);
+    };
     if (lcd) {
-        const float gain = BloomParams::kLcdGain;
-        g.setColour(juce::Colour::fromFloatRGBA(gain, gain, gain, gain));
+        g.setColour(emit(juce::Colour(kLcdCenter), BloomParams::kLcdGain));
         g.fillRect(scaled(silkPx(SilkId::LcdGlass)));
     }
     if (anyLed) {
-        const float gain = BloomParams::kLedGain;
-        g.setColour(juce::Colour::fromFloatRGBA(gain, gain, gain, gain));
+        g.setColour(emit(juce::Colour(kLedOn), BloomParams::kLedGain));
         for (int i = 0; i < 8; ++i)
             if (view.tgLedOn[static_cast<size_t>(i)])
                 g.fillRect(scaled(tgLedPx(i)));
