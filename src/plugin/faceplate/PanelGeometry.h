@@ -88,10 +88,10 @@ struct LightRig {
 
 struct BloomParams {
     static constexpr int kIterations = 4;
-    static constexpr int kKawaseOffset[4] = { 1, 2, 5, 12 };
+    static constexpr int kKawaseOffset[4] = { 1, 2, 4, 8 };
     static constexpr float kThreshold = 0.25f;
-    static constexpr float kLcdGain = 0.72f;
-    static constexpr float kLedGain = 0.90f;
+    static constexpr float kLcdGain = 0.42f;
+    static constexpr float kLedGain = 0.28f;
     static constexpr int kMaxWidthPx = 960;
 };
 
