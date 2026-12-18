@@ -2,115 +2,143 @@
 #include "PanelGeometry.h"
 
 #include <algorithm>
-#include <cmath>
-#include <vector>
 
 namespace tx802::faceplate {
 namespace {
 
-struct V3 {
-    float x, y, z;
-};
-
-struct RGB {
-    float r, g, b;
-};
-
-V3 vnorm(V3 v) {
-    const float len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
-    if (len < 1.0e-6f) return { 0.0f, 0.0f, 1.0f };
-    return { v.x / len, v.y / len, v.z / len };
+void drawScrew(juce::Graphics& g, float xMm, float yMm) {
+    const float cx = xMm * 3.0f;
+    const float cy = yMm * 3.0f;
+    const float sw = 7.0f * 3.0f;
+    const float sh = 12.0f * 3.0f;
+    const float rad = 2.35f * 3.0f;
+    juce::Rectangle<float> slot(cx - sw * 0.5f, cy - sh * 0.5f, sw, sh);
+    g.setColour(juce::Colour(0xFF070708));
+    g.fillRoundedRectangle(slot, 3.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillRect(slot.getX() + 2.0f, slot.getY() + 1.0f, slot.getWidth() - 4.0f, 3.0f);
+    juce::Rectangle<float> head(cx - rad, cy - rad, rad * 2.0f, rad * 2.0f);
+    juce::ColourGradient metal(juce::Colour(0xFFD2CBC0), head.getX(), head.getY(),
+                               juce::Colour(0xFF6E6A64), head.getRight(), head.getBottom(), true);
+    g.setGradientFill(metal);
+    g.fillEllipse(head);
+    g.setColour(juce::Colour(0xFF2C2A28));
+    g.drawLine(cx - rad * 0.62f, cy, cx + rad * 0.62f, cy, 1.25f);
 }
 
-RGB rgbOf(uint32_t c) {
-    return { static_cast<float>((c >> 16) & 255u) / 255.0f,
-             static_cast<float>((c >> 8) & 255u) / 255.0f,
-             static_cast<float>(c & 255u) / 255.0f };
+void drawPhones(juce::Graphics& g) {
+    auto b = silkPx(SilkId::PhonesBushing).toFloat();
+    const auto c = b.getCentre();
+    const float r = b.getWidth() * 0.5f;
+    g.setColour(juce::Colour(0xFF0A0A0C));
+    g.fillEllipse(b.expanded(2.2f));
+    juce::ColourGradient nut(juce::Colour(0xFFE6DCC8), c.x - r * 0.4f, c.y - r * 0.8f,
+                             juce::Colour(0xFF7A7060), c.x + r, c.y + r, true);
+    g.setGradientFill(nut);
+    g.fillEllipse(b);
+    g.setColour(juce::Colour(0xFF101010));
+    g.fillEllipse(b.reduced(r * 0.46f));
+    g.setColour(juce::Colours::white.withAlpha(0.28f));
+    g.drawEllipse(b.reduced(1.4f), 1.15f);
 }
 
-float cl01(float v) { return std::clamp(v, 0.0f, 1.0f); }
-
-float ggxAnisoD(V3 h, float ax, float ay) {
-    const float a = (h.x * h.x) / (ax * ax) + (h.y * h.y) / (ay * ay) + h.z * h.z;
-    const float d = a * a;
-    return 1.0f / (juce::MathConstants<float>::pi * ax * ay * std::max(d, 1.0e-8f));
+void drawTab(juce::Graphics& g, SilkId id) {
+    auto t = silkPx(id).toFloat();
+    g.setColour(juce::Colour(0xFF141210));
+    g.fillRect(t.translated(0.0f, 0.8f));
+    g.setColour(juce::Colour(0xFFD5D0C4));
+    g.fillRect(t);
+    g.setColour(juce::Colour(0xFF8A8478));
+    g.fillRect(t.getX(), t.getY(), t.getWidth(), 1.0f);
+    g.setColour(juce::Colour(0xFFF3EFE4));
+    g.fillRect(t.getX(), t.getBottom() - 1.0f, t.getWidth(), 1.0f);
 }
 
-float smithLambda(float vx, float vy, float vz, float ax, float ay) {
-    const float vz2 = vz * vz;
-    if (vz2 < 1.0e-8f) return 0.0f;
-    const float t = (vx * vx * ax * ax + vy * vy * ay * ay) / vz2;
-    return 0.5f * (-1.0f + std::sqrt(1.0f + t));
-}
+void paintPlate(juce::Graphics& g) {
+    const auto plate = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(kRackPxW), static_cast<float>(kRackPxH));
+    juce::ColourGradient base(juce::Colour(0xFF1C1C1F), 0.0f, 0.0f,
+                              juce::Colour(0xFF0D0D0F), 220.0f, static_cast<float>(kRackPxH), false);
+    g.setGradientFill(base);
+    g.fillRect(plate);
 
-RGB shade(V3 n, float ao, Material mat) {
-    n = vnorm(n);
-    const RGB albedo = rgbOf(mat.albedo);
-    const V3 keyL = vnorm({ LightRig::kKeyDir.x, LightRig::kKeyDir.y, LightRig::kKeyDir.z });
-    const V3 fillL = vnorm({ LightRig::kFillDir.x, LightRig::kFillDir.y, LightRig::kFillDir.z });
-    const RGB keyC = rgbOf(LightRig::kKeyColor);
-    const RGB fillC = rgbOf(LightRig::kFillColor);
-    const RGB ambC = rgbOf(LightRig::kAmbientColor);
-    const RGB rimC = rgbOf(LightRig::kRimColor);
-    const float ndk = std::max(0.0f, n.x * keyL.x + n.y * keyL.y + n.z * keyL.z);
-    const float ndf = std::max(0.0f, n.x * fillL.x + n.y * fillL.y + n.z * fillL.z);
-    const RGB lit {
-        ambC.r * LightRig::kAmbient + keyC.r * LightRig::kKeyIntensity * ndk + fillC.r * LightRig::kFillIntensity * ndf,
-        ambC.g * LightRig::kAmbient + keyC.g * LightRig::kKeyIntensity * ndk + fillC.g * LightRig::kFillIntensity * ndf,
-        ambC.b * LightRig::kAmbient + keyC.b * LightRig::kKeyIntensity * ndk + fillC.b * LightRig::kFillIntensity * ndf
-    };
-    RGB out { albedo.r * ao * lit.r, albedo.g * ao * lit.g, albedo.b * ao * lit.b };
+    juce::ColourGradient sheen(juce::Colours::white.withAlpha(0.018f), 180.0f, 24.0f,
+                               juce::Colours::transparentBlack, 1100.0f, 170.0f, false);
+    g.setGradientFill(sheen);
+    g.fillRect(0.0f, 18.0f, static_cast<float>(kRackPxW), 80.0f);
 
-    const float rough2 = mat.roughness * mat.roughness;
-    const float ax = std::max(rough2 * (1.0f + mat.anisotropy), 1.0e-4f);
-    const float ay = std::max(rough2 * (1.0f - mat.anisotropy), 1.0e-4f);
-    const RGB f0 {
-        0.04f * (1.0f - mat.metalness) + albedo.r * mat.metalness,
-        0.04f * (1.0f - mat.metalness) + albedo.g * mat.metalness,
-        0.04f * (1.0f - mat.metalness) + albedo.b * mat.metalness
-    };
-    const V3 view { 0.0f, 0.0f, 1.0f };
-    auto addSpec = [&](V3 l, float intensity, RGB col) {
-        const float ndl = n.x * l.x + n.y * l.y + n.z * l.z;
-        if (ndl <= 0.0f) return;
-        const V3 h = vnorm({ l.x + view.x, l.y + view.y, l.z + view.z });
-        const float ndv = std::max(n.z, 1.0e-4f);
-        const float D = ggxAnisoD(h, ax, ay);
-        const float G = 1.0f / ((1.0f + smithLambda(view.x, view.y, view.z, ax, ay))
-                               * (1.0f + smithLambda(l.x, l.y, l.z, ax, ay)));
-        const float fres = std::pow(1.0f - std::max(h.z, 0.0f), 5.0f);
-        const float scale = D * G / std::max(4.0f * ndv, 1.0e-4f) * intensity;
-        out.r += (f0.r + (1.0f - f0.r) * fres) * col.r * scale;
-        out.g += (f0.g + (1.0f - f0.g) * fres) * col.g * scale;
-        out.b += (f0.b + (1.0f - f0.b) * fres) * col.b * scale;
-    };
-    addSpec(keyL, LightRig::kKeyIntensity, keyC);
-    addSpec(fillL, LightRig::kFillIntensity, fillC);
-    if (n.y < LightRig::kRimNormalY) {
-        out.r += rimC.r * LightRig::kRim;
-        out.g += rimC.g * LightRig::kRim;
-        out.b += rimC.b * LightRig::kRim;
+    g.setColour(juce::Colour(0xFF242426));
+    g.fillRect(0.0f, 0.0f, static_cast<float>(kRackPxW), 1.0f);
+    g.setColour(juce::Colour(0xFF050506));
+    g.fillRect(0.0f, static_cast<float>(kRackPxH) - 3.0f, static_cast<float>(kRackPxW), 3.0f);
+    g.setColour(juce::Colour(0xFF080809));
+    g.fillRect(59.0f, 0.0f, 1.5f, static_cast<float>(kRackPxH));
+    g.fillRect(1379.0f, 0.0f, 1.5f, static_cast<float>(kRackPxH));
+
+    drawScrew(g, 10.0f, 18.0f);
+    drawScrew(g, 10.0f, 70.9f);
+    drawScrew(g, 470.0f, 18.0f);
+    drawScrew(g, 470.0f, 70.9f);
+
+    const auto bezel = silkPx(SilkId::LcdBezel).toFloat();
+    const auto glass = silkPx(SilkId::LcdGlass).toFloat();
+    g.setColour(juce::Colours::black.withAlpha(0.50f));
+    g.fillRect(bezel.getX() + 3.0f, bezel.getBottom(), bezel.getWidth() - 2.0f, 8.0f);
+
+    g.setColour(juce::Colour(0xFF18181A));
+    g.fillRect(bezel);
+    g.setColour(juce::Colour(0xFF323234));
+    g.fillRect(bezel.getX(), bezel.getY(), bezel.getWidth(), 1.0f);
+    g.fillRect(bezel.getX(), bezel.getY(), 1.0f, bezel.getHeight());
+    g.setColour(juce::Colour(0xFF070708));
+    g.fillRect(bezel.getX(), bezel.getBottom() - 1.6f, bezel.getWidth(), 1.6f);
+    g.fillRect(bezel.getRight() - 1.6f, bezel.getY(), 1.6f, bezel.getHeight());
+
+    const auto cavity = glass.expanded(3.0f);
+    g.setColour(juce::Colour(0xFF040405));
+    g.fillRect(cavity);
+    g.setColour(juce::Colours::black.withAlpha(0.75f));
+    g.fillRect(cavity.getX(), cavity.getY(), cavity.getWidth(), 3.0f);
+
+    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
+        auto well = panelKeyPx(static_cast<PanelKey>(i)).toFloat().expanded(1.3f);
+        g.setColour(juce::Colour(0xFF060607));
+        g.fillRoundedRectangle(well, 2.6f);
+        g.setColour(juce::Colours::black.withAlpha(0.70f));
+        g.fillRect(well.getX() + 1.5f, well.getY(), well.getWidth() - 3.0f, 2.6f);
     }
-    return { cl01(out.r), cl01(out.g), cl01(out.b) };
-}
 
-void writePx(juce::Image::BitmapData& bits, int x, int y, RGB c) {
-    bits.setPixelColour(x, y, juce::Colour::fromFloatRGBA(c.r, c.g, c.b, 1.0f));
-}
+    for (int i = 0; i < 8; ++i) {
+        auto led = tgLedPx(i).toFloat().expanded(1.2f, 1.0f);
+        g.setColour(juce::Colour(0xFF050505));
+        g.fillRoundedRectangle(led, 2.0f);
+        g.setColour(juce::Colour(kLedOff));
+        g.fillRoundedRectangle(tgLedPx(i).toFloat(), 1.6f);
+    }
 
-V3 brush(V3 n, int y) {
-    if ((y & 1) == 0)
-        n.y += ((y & 2) == 0) ? 0.04f : -0.04f;
-    return vnorm(n);
-}
+    auto power = silkPx(SilkId::PowerCap).toFloat().expanded(1.6f);
+    g.setColour(juce::Colour(0xFF050506));
+    g.fillRoundedRectangle(power, 2.2f);
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.fillRect(power.getX() + 1.0f, power.getY(), power.getWidth() - 2.0f, 3.0f);
 
-struct Disc {
-    int cx, cy, r;
-    int left, top, right, bottom;
-};
+    drawPhones(g);
 
-bool inRect(int x, int y, juce::Rectangle<int> r) {
-    return r.contains(x, y);
+    auto well = silkPx(SilkId::CartridgeWell).toFloat();
+    g.setColour(juce::Colour(0xFF121214));
+    g.fillRoundedRectangle(well, 2.0f);
+    auto mouth = well.reduced(5.0f, 6.0f);
+    g.setColour(juce::Colour(0xFF040405));
+    g.fillRect(mouth);
+    g.setColour(juce::Colours::black.withAlpha(0.80f));
+    g.fillRect(mouth.getX(), mouth.getY(), mouth.getWidth(), 9.0f);
+    g.setColour(juce::Colour(0xFF3A3A3E));
+    g.fillRect(mouth.getX() + 2.0f, mouth.getBottom() - 1.4f, mouth.getWidth() - 4.0f, 1.2f);
+    g.setColour(juce::Colour(0xFF2A2A2E));
+    g.fillRect(well.getX() + 3.0f, well.getY() + 5.0f, 2.0f, well.getHeight() - 10.0f);
+    g.fillRect(well.getRight() - 5.0f, well.getY() + 5.0f, 2.0f, well.getHeight() - 10.0f);
+
+    drawTab(g, SilkId::GuideTabLeft);
+    drawTab(g, SilkId::GuideTabRight);
 }
 
 } // namespace
@@ -119,124 +147,18 @@ const juce::Image& ChassisBake::litChassis(int widthPx, int heightPx) {
     if (chassis_.isValid() && bakedW_ == widthPx && bakedH_ == heightPx)
         return chassis_;
 
-    chassis_ = juce::Image(juce::Image::ARGB, std::max(1, widthPx), std::max(1, heightPx), true);
+    const int w = std::max(1, widthPx);
+    const int h = std::max(1, heightPx);
+    chassis_ = juce::Image(juce::Image::ARGB, w, h, true);
     bakedW_ = widthPx;
     bakedH_ = heightPx;
     ++bakeCount_;
 
-    const auto paint = material(MaterialId::ChassisPaint);
-    const auto screwMat = material(MaterialId::ScrewMetal);
-    const auto nickel = material(MaterialId::PhonesNickel);
-    const auto card = material(MaterialId::CardStock);
-
-    std::vector<juce::Rectangle<int>> keys;
-    keys.reserve(32);
-    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i)
-        keys.push_back(panelKeyPx(static_cast<PanelKey>(i)));
-
-    const auto bezel = silkPx(SilkId::LcdBezel);
-    const auto phones = silkPx(SilkId::PhonesBushing);
-    const auto tabL = silkPx(SilkId::GuideTabLeft);
-    const auto tabR = silkPx(SilkId::GuideTabRight);
-
-    auto slot = [](float xMm, float yMm) {
-        const int cx = static_cast<int>(std::lround(static_cast<double>(xMm) * 3.0));
-        const int cy = static_cast<int>(std::lround(static_cast<double>(yMm) * 3.0));
-        const int w = static_cast<int>(std::lround(7.0 * 3.0));
-        const int h = static_cast<int>(std::lround(12.0 * 3.0));
-        Disc d;
-        d.cx = cx;
-        d.cy = cy;
-        d.r = static_cast<int>(std::lround(2.2 * 3.0));
-        d.left = cx - w / 2;
-        d.top = cy - h / 2;
-        d.right = d.left + w;
-        d.bottom = d.top + h;
-        return d;
-    };
-    const Disc screws[4] = {
-        slot(10.0f, 18.0f), slot(10.0f, 70.9f), slot(470.0f, 18.0f), slot(470.0f, 70.9f)
-    };
-
-    juce::Image::BitmapData bits(chassis_, juce::Image::BitmapData::writeOnly);
-    for (int y = 0; y < heightPx; ++y) {
-        for (int x = 0; x < widthPx; ++x) {
-            Material mat = paint;
-            V3 n { 0.0f, 0.0f, 1.0f };
-            float ao = 1.0f;
-
-            const Disc* hitScrew = nullptr;
-            bool inSlot = false;
-            for (const auto& s : screws) {
-                if (x >= s.left && x < s.right && y >= s.top && y < s.bottom) {
-                    inSlot = true;
-                    const int dx = x - s.cx;
-                    const int dy = y - s.cy;
-                    if (dx * dx + dy * dy <= s.r * s.r) hitScrew = &s;
-                }
-            }
-
-            if (hitScrew != nullptr) {
-                mat = screwMat;
-                const float dx = static_cast<float>(x - hitScrew->cx);
-                const float dy = static_cast<float>(y - hitScrew->cy);
-                const float dist = std::sqrt(dx * dx + dy * dy);
-                const float radial = 0.35f * (hitScrew->r > 0 ? dist / static_cast<float>(hitScrew->r) : 0.0f);
-                if (dist > 0.5f)
-                    n = { -dx / dist * radial, -dy / dist * radial, 1.0f };
-                ao = 0.9f;
-            } else if (inSlot) {
-                ao = 0.40f;
-            } else if (phones.contains(x, y)) {
-                mat = nickel;
-                const float dx = static_cast<float>(x) - phones.getCentreX();
-                const float dy = static_cast<float>(y) - phones.getCentreY();
-                const float dist = std::sqrt(dx * dx + dy * dy);
-                const float radius = std::max(1.0f, phones.getWidth() * 0.5f);
-                const float radial = 0.22f * std::min(dist / radius, 1.0f);
-                if (dist > 0.5f)
-                    n = { dx / dist * radial, dy / dist * radial, 1.0f };
-            } else if (inRect(x, y, tabL) || inRect(x, y, tabR)) {
-                mat = card;
-            } else {
-                for (const auto& key : keys) {
-                    if (!key.contains(x, y)) continue;
-                    const int edge = std::min(std::min(x - key.getX(), key.getRight() - 1 - x),
-                                               std::min(y - key.getY(), key.getBottom() - 1 - y));
-                    if (edge < 2) {
-                        const float dx = key.getCentreX() - static_cast<float>(x);
-                        const float dy = key.getCentreY() - static_cast<float>(y);
-                        const float dist = std::sqrt(dx * dx + dy * dy);
-                        const float amt = 0.45f * (1.0f - static_cast<float>(edge) / 2.0f);
-                        if (dist > 0.5f)
-                            n = { dx / dist * amt, dy / dist * amt, 1.0f };
-                    }
-                    if (key.reduced(1).contains(x, y))
-                        ao = 0.72f;
-                    if (key.getRight() - x <= 3 || key.getBottom() - y <= 3)
-                        ao = 0.55f;
-                    break;
-                }
-                if (bezel.contains(x, y)) {
-                    const int edge = std::min(std::min(x - bezel.getX(), bezel.getRight() - 1 - x),
-                                               std::min(y - bezel.getY(), bezel.getBottom() - 1 - y));
-                    if (edge < 3 && n.x == 0.0f && n.y == 0.0f) {
-                        const float dx = static_cast<float>(x) - bezel.getCentreX();
-                        const float dy = static_cast<float>(y) - bezel.getCentreY();
-                        const float dist = std::sqrt(dx * dx + dy * dy);
-                        const float amt = 0.35f * (1.0f - static_cast<float>(edge) / 3.0f);
-                        if (dist > 0.5f)
-                            n = { dx / dist * amt, dy / dist * amt, 1.0f };
-                    }
-                } else if (x >= bezel.getX() && x < bezel.getRight()
-                           && y >= bezel.getBottom() && y < bezel.getBottom() + 6) {
-                    ao = std::min(ao, 0.72f);
-                }
-            }
-
-            writePx(bits, x, y, shade(brush(n, y), ao, mat));
-        }
-    }
+    juce::Graphics g(chassis_);
+    const float sx = static_cast<float>(w) / static_cast<float>(kRackPxW);
+    const float sy = static_cast<float>(h) / static_cast<float>(kRackPxH);
+    g.addTransform(juce::AffineTransform::scale(sx, sy));
+    paintPlate(g);
     return chassis_;
 }
 
@@ -246,48 +168,17 @@ const juce::Image& ChassisBake::keyCap(int state) {
         return caps_[state];
 
     juce::Image img(juce::Image::ARGB, 64, 48, true);
-    const auto absMat = material(MaterialId::ButtonAbs);
-    {
-    juce::Image::BitmapData bits(img, juce::Image::BitmapData::writeOnly);
-    const juce::Rectangle<int> cap(4, 3, 56, 42);
-    for (int y = 0; y < 48; ++y) {
-        for (int x = 0; x < 64; ++x) {
-            V3 n { 0.0f, 0.0f, 1.0f };
-            float ao = 0.55f;
-            if (cap.contains(x, y)) {
-                ao = 1.0f;
-                const int edge = std::min(std::min(x - cap.getX(), cap.getRight() - 1 - x),
-                                           std::min(y - cap.getY(), cap.getBottom() - 1 - y));
-                if (edge < 2) {
-                    const float dx = cap.getCentreX() - static_cast<float>(x);
-                    const float dy = cap.getCentreY() - static_cast<float>(y);
-                    const float dist = std::sqrt(dx * dx + dy * dy);
-                    const float amt = 0.28f * (1.0f - static_cast<float>(std::max(edge, 0)) / 2.0f);
-                    if (dist > 0.5f)
-                        n = { dx / dist * amt, dy / dist * amt, 1.0f };
-                }
-            }
-            RGB c = shade(brush(n, y), ao, cap.contains(x, y) ? absMat : material(MaterialId::ChassisPaint));
-            if (cap.contains(x, y) && y == cap.getY()) {
-                if (state == 1) {
-                    c.r = cl01(c.r + 0.06f);
-                    c.g = cl01(c.g + 0.06f);
-                    c.b = cl01(c.b + 0.06f);
-                } else if (state == 2) {
-                    c.r = cl01(c.r * 0.70f);
-                    c.g = cl01(c.g * 0.70f);
-                    c.b = cl01(c.b * 0.70f);
-                }
-            }
-            if (state == 2 && cap.contains(x, y)) {
-                c.r = cl01(c.r - 0.03f);
-                c.g = cl01(c.g - 0.03f);
-                c.b = cl01(c.b - 0.03f);
-            }
-            writePx(bits, x, y, c);
-        }
-    }
-    }
+    juce::Graphics g(img);
+    auto face = juce::Rectangle<float>(4.0f, 3.0f, 56.0f, 40.0f);
+    const auto top = state == 2 ? juce::Colour(0xFF121214)
+                    : state == 1 ? juce::Colour(0xFF34343A)
+                                 : juce::Colour(0xFF2A2A2E);
+    const auto bot = state == 2 ? juce::Colour(0xFF08080A) : juce::Colour(0xFF121214);
+    juce::ColourGradient grad(top, face.getX(), face.getY(), bot, face.getRight(), face.getBottom(), false);
+    g.setGradientFill(grad);
+    g.fillRoundedRectangle(face, 3.0f);
+    g.setColour(juce::Colours::white.withAlpha(state == 2 ? 0.04f : 0.18f));
+    g.drawLine(face.getX() + 3.0f, face.getY() + 1.4f, face.getRight() - 3.0f, face.getY() + 1.4f, 1.2f);
     caps_[state] = std::move(img);
     return caps_[state];
 }

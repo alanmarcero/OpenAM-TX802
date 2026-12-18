@@ -1,6 +1,5 @@
 #include "PluginEditor.h"
 #include "StudioShelf.h"
-#include "faceplate/BloomPass.h"
 #include "faceplate/FaceplateFrame.h"
 #include "faceplate/FactoryHits.h"
 #include "faceplate/FaceplateView.h"
@@ -37,63 +36,39 @@ int qwertyKeyToMidiNote(int keyCode) {
 // TX802LookAndFeel (Custom Studio Rack Controls — Zero Stock JUCE Chrome)
 // ============================================================================
 TX802LookAndFeel::TX802LookAndFeel() {
-    setColour(juce::TooltipWindow::backgroundColourId, juce::Colour(0xF20D1316));
-    setColour(juce::TooltipWindow::textColourId,       juce::Colour(0xFFE2F0EE));
-    setColour(juce::TooltipWindow::outlineColourId,    juce::Colour(0xFF34C49B));
-    setColour(juce::PopupMenu::backgroundColourId,     juce::Colour(0xFF101619));
-    setColour(juce::PopupMenu::textColourId,           juce::Colour(0xFFDCEAE8));
-    setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xFF1B3C33));
-    setColour(juce::PopupMenu::highlightedTextColourId,       juce::Colour(0xFF68F8CC));
+    setColour(juce::TooltipWindow::backgroundColourId, juce::Colour(0xF2121214));
+    setColour(juce::TooltipWindow::textColourId,       juce::Colour(0xFFE8E6E2));
+    setColour(juce::TooltipWindow::outlineColourId,    juce::Colour(0xFF3A3A3E));
+    setColour(juce::PopupMenu::backgroundColourId,     juce::Colour(0xFF121214));
+    setColour(juce::PopupMenu::textColourId,           juce::Colour(0xFFE8E6E2));
+    setColour(juce::PopupMenu::highlightedBackgroundColourId, juce::Colour(0xFF2A2A2E));
+    setColour(juce::PopupMenu::highlightedTextColourId,       juce::Colour(0xFFF4F2EE));
 }
 
 void TX802LookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
-                                            const juce::Colour& backgroundColour,
+                                            const juce::Colour&,
                                             bool hovered, bool down)
 {
-    auto b = button.getLocalBounds().toFloat().reduced(0.5f);
-    juce::Colour accent = button.findColour(juce::TextButton::buttonOnColourId);
-    bool hasAccentPip = (accent.getAlpha() > 10 && button.getButtonText().length() > 1);
-
-    g.setColour(juce::Colour(0xFF070A0C));
-    g.fillRoundedRectangle(b, 4.0f);
-
-    auto cap = b.reduced(1.0f);
-    if (down) cap.translate(0.0f, 0.8f);
-
-    juce::Colour base = backgroundColour;
-    juce::Colour top = down ? base.darker(0.10f) : (hovered ? base.brighter(0.16f) : base.brighter(0.07f));
-    juce::Colour bot = down ? base.darker(0.24f) : base.darker(0.18f);
+    auto cap = button.getLocalBounds().toFloat().reduced(0.6f);
+    if (down) cap.translate(0.0f, 0.7f);
+    const auto top = down ? juce::Colour(0xFF161618) : (hovered ? juce::Colour(0xFF323236) : juce::Colour(0xFF26262A));
+    const auto bot = down ? juce::Colour(0xFF0C0C0E) : juce::Colour(0xFF141416);
     juce::ColourGradient grad(top, cap.getX(), cap.getY(), bot, cap.getX(), cap.getBottom(), false);
     g.setGradientFill(grad);
-    g.fillRoundedRectangle(cap, 3.2f);
-
-    g.setColour(juce::Colours::white.withAlpha(down ? 0.04f : (hovered ? 0.16f : 0.10f)));
+    g.fillRoundedRectangle(cap, 2.2f);
+    g.setColour(juce::Colours::white.withAlpha(down ? 0.04f : 0.16f));
     g.drawHorizontalLine(static_cast<int>(cap.getY() + 1.0f), cap.getX() + 3.0f, cap.getRight() - 3.0f);
-
-    g.setColour(hovered ? accent.withAlpha(0.75f) : juce::Colour(0xFF36434A));
-    g.drawRoundedRectangle(cap, 3.2f, hovered ? 1.0f : 0.8f);
-
-    if (hasAccentPip) {
-        float px = cap.getX() + 6.5f;
-        float py = cap.getCentreY() - 2.2f;
-        g.setColour(accent.withAlpha(hovered || down ? 0.35f : 0.16f));
-        g.fillEllipse(px - 1.5f, py - 1.5f, 7.4f, 7.4f);
-        g.setColour(accent.withAlpha(hovered || down ? 1.0f : 0.82f));
-        g.fillEllipse(px, py, 4.4f, 4.4f);
-    }
+    g.setColour(juce::Colour(0xFF08080A));
+    g.drawRoundedRectangle(cap, 2.2f, 0.8f);
 }
 
 void TX802LookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& button,
                                       bool hovered, bool down)
 {
-    auto b = button.getLocalBounds().toFloat().reduced(2.0f);
-    if (down) b.translate(0.0f, 0.8f);
-    juce::Colour accent = button.findColour(juce::TextButton::buttonOnColourId);
-    bool hasPip = (accent.getAlpha() > 10 && button.getButtonText().length() > 1);
-    if (hasPip) b.removeFromLeft(11.0f);
-
-    g.setColour(hovered ? juce::Colour(0xFFF6FCFB) : juce::Colour(0xFFD8E5E8));
-    g.setFont(juce::FontOptions(button.getButtonText().length() <= 1 ? 13.0f : 9.8f, juce::Font::bold));
+    auto b = button.getLocalBounds().toFloat().reduced(3.0f, 1.0f);
+    if (down) b.translate(0.0f, 0.7f);
+    g.setColour(hovered ? juce::Colour(0xFFF6F4F0) : juce::Colour(0xFFE4E2DE));
+    g.setFont(juce::Font(juce::FontOptions("Helvetica Neue", button.getButtonText().length() <= 1 ? 13.0f : 10.0f, juce::Font::bold)));
     g.drawText(button.getButtonText(), b, juce::Justification::centred, false);
 }
 
@@ -101,31 +76,23 @@ void TX802LookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bo
                                     int, int, int, int, juce::ComboBox& box)
 {
     auto b = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)).reduced(0.5f);
-
-    juce::ColourGradient bg(juce::Colour(0xFF0A1013), b.getX(), b.getY(),
-                            juce::Colour(0xFF10191D), b.getX(), b.getBottom(), false);
+    juce::ColourGradient bg(juce::Colour(0xFF1A1A1C), b.getX(), b.getY(),
+                            juce::Colour(0xFF101012), b.getX(), b.getBottom(), false);
     g.setGradientFill(bg);
-    g.fillRoundedRectangle(b, 4.0f);
-
-    g.setColour(juce::Colour(faceplate::kSilkRed).withAlpha(0.85f));
-    g.fillRoundedRectangle(b.getX() + 2.0f, b.getY() + 4.0f, 2.5f, b.getHeight() - 8.0f, 1.2f);
+    g.fillRoundedRectangle(b, 2.2f);
 
     bool hot = box.isMouseOver() || isButtonDown;
-    g.setColour(hot ? juce::Colour(faceplate::kSilkRed) : juce::Colour(0xFF2D3C44));
-    g.drawRoundedRectangle(b, 4.0f, 1.0f);
-
-    float arrowZoneX = b.getRight() - 24.0f;
-    g.setColour(juce::Colour(0xFF1E2B31));
-    g.drawVerticalLine(static_cast<int>(arrowZoneX), b.getY() + 4.0f, b.getBottom() - 4.0f);
+    g.setColour(hot ? juce::Colour(0xFF4A4A4E) : juce::Colour(0xFF2A2A2E));
+    g.drawRoundedRectangle(b, 2.2f, 1.0f);
 
     juce::Path arrow;
-    float cx = arrowZoneX + 12.0f;
+    float cx = b.getRight() - 12.0f;
     float cy = b.getCentreY();
-    arrow.startNewSubPath(cx - 4.2f, cy - 2.0f);
-    arrow.lineTo(cx, cy + 2.5f);
-    arrow.lineTo(cx + 4.2f, cy - 2.0f);
-    g.setColour(hot ? juce::Colour(faceplate::kSilkWhite) : juce::Colour(faceplate::kSilkRed));
-    g.strokePath(arrow, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    arrow.startNewSubPath(cx - 3.6f, cy - 1.6f);
+    arrow.lineTo(cx, cy + 2.2f);
+    arrow.lineTo(cx + 3.6f, cy - 1.6f);
+    g.setColour(juce::Colour(faceplate::kSilkWhite));
+    g.strokePath(arrow, juce::PathStrokeType(1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 void TX802LookAndFeel::positionComboBoxText(juce::ComboBox& box, juce::Label& label) {
@@ -139,48 +106,39 @@ void TX802LookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b
     auto b = button.getLocalBounds().toFloat().reduced(0.5f);
     bool on = button.getToggleState();
 
-    g.setColour(juce::Colour(0xFF070A0C));
-    g.fillRoundedRectangle(b, 4.0f);
+    g.setColour(juce::Colour(0xFF08080A));
+    g.fillRoundedRectangle(b, 2.2f);
 
     auto cap = b.reduced(1.0f);
     if (down) cap.translate(0.0f, 0.7f);
 
-    juce::Colour bgTop = on ? juce::Colour(0xFF1A302B) : juce::Colour(0xFF1D2327);
-    juce::Colour bgBot = on ? juce::Colour(0xFF11211D) : juce::Colour(0xFF13181B);
+    juce::Colour bgTop = on ? juce::Colour(0xFF2A2424) : juce::Colour(0xFF1C1C1E);
+    juce::Colour bgBot = on ? juce::Colour(0xFF161214) : juce::Colour(0xFF121214);
     juce::ColourGradient grad(bgTop, cap.getX(), cap.getY(), bgBot, cap.getX(), cap.getBottom(), false);
     g.setGradientFill(grad);
-    g.fillRoundedRectangle(cap, 3.2f);
+    g.fillRoundedRectangle(cap, 2.0f);
 
-    g.setColour(on ? juce::Colour(0xFF38D4A6).withAlpha(hovered ? 0.95f : 0.65f)
-                   : (hovered ? juce::Colour(0xFF4B5C64) : juce::Colour(0xFF2F3B41)));
-    g.drawRoundedRectangle(cap, 3.2f, 0.95f);
+    g.setColour(hovered ? juce::Colour(0xFF4A4A4E) : juce::Colour(0xFF2A2A2E));
+    g.drawRoundedRectangle(cap, 2.0f, 0.8f);
 
     float lx = cap.getX() + 9.0f;
     float ly = cap.getCentreY();
-    if (on) {
-        g.setColour(juce::Colour(0xFF3CFFAE).withAlpha(0.28f));
-        g.fillEllipse(lx - 5.5f, ly - 5.5f, 11.0f, 11.0f);
-    }
-    g.setColour(juce::Colour(0xFF0A1012));
-    g.fillEllipse(lx - 3.8f, ly - 3.8f, 7.6f, 7.6f);
-    g.setColour(on ? juce::Colour(faceplate::kSilkRed) : juce::Colour(0xFF23302B));
-    g.fillEllipse(lx - 2.8f, ly - 2.8f, 5.6f, 5.6f);
-    if (on) {
-        g.setColour(juce::Colours::white.withAlpha(0.75f));
-        g.fillEllipse(lx - 1.4f, ly - 1.8f, 2.0f, 1.8f);
-    }
+    g.setColour(juce::Colour(0xFF0A0A0C));
+    g.fillEllipse(lx - 3.6f, ly - 3.6f, 7.2f, 7.2f);
+    g.setColour(on ? juce::Colour(faceplate::kLedOn) : juce::Colour(0xFF3A1210));
+    g.fillEllipse(lx - 2.5f, ly - 2.5f, 5.0f, 5.0f);
 
-    g.setColour(on ? juce::Colour(0xFFCCF8EA) : juce::Colour(0xFF8FA2AC));
-    g.setFont(juce::FontOptions(9.6f, juce::Font::bold));
+    g.setColour(on ? juce::Colour(0xFFE8E6E2) : juce::Colour(0xFFB0AEA8));
+    g.setFont(juce::Font(juce::FontOptions("Helvetica Neue", 9.6f, juce::Font::bold)));
     g.drawText(button.getButtonText(), cap.withTrimmedLeft(18.0f).withTrimmedRight(4.0f),
                juce::Justification::centredLeft, false);
 }
 
 void TX802LookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int height) {
     auto r = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
-    g.setColour(juce::Colour(0xFF0E1418));
+    g.setColour(juce::Colour(0xFF121214));
     g.fillRect(r);
-    g.setColour(juce::Colour(0xFF2F424A));
+    g.setColour(juce::Colour(0xFF3A3A3E));
     g.drawRect(r.reduced(0.5f), 1.0f);
 }
 
@@ -196,10 +154,10 @@ void TX802LookAndFeel::drawPopupMenuItem(juce::Graphics& g, const juce::Rectangl
     }
     auto r = area.reduced(2, 1);
     if (isHighlighted && isActive) {
-        g.setColour(juce::Colour(0xFF1A3D34));
-        g.fillRoundedRectangle(r.toFloat(), 3.0f);
+        g.setColour(juce::Colour(0xFF2A2A2E));
+        g.fillRect(r.toFloat());
     }
-    g.setColour(isHighlighted ? juce::Colour(0xFF70FAD0) : (isTicked ? juce::Colour(0xFF44DCA8) : juce::Colour(0xFFD2E2E6)));
+    g.setColour(isHighlighted ? juce::Colour(0xFFF4F2EE) : (isTicked ? juce::Colour(faceplate::kSilkWhite) : juce::Colour(0xFFD0D0CC)));
     g.setFont(juce::FontOptions(11.0f, isTicked ? juce::Font::bold : juce::Font::plain));
     g.drawText(text, r.withTrimmedLeft(8), juce::Justification::centredLeft, true);
 }
@@ -258,36 +216,34 @@ void PrecisionKnob::paint(juce::Graphics& g) {
         bool major = (i == 0 || i == 5 || i == 10);
         float r1 = outerR - 0.8f;
         float r2 = outerR + (major ? 2.6f : 1.5f);
-        g.setColour((t <= norm + 0.01f) ? juce::Colour(faceplate::kSilkRed).withAlpha(0.75f)
-                                        : juce::Colour(0xFF4E5E66).withAlpha(major ? 0.7f : 0.4f));
+        g.setColour((t <= norm + 0.01f) ? juce::Colour(faceplate::kSilkRed).withAlpha(0.85f)
+                                        : juce::Colour(0xFF5A5A5E).withAlpha(major ? 0.55f : 0.30f));
         g.drawLine(cx + std::sin(a) * r1, cy - std::cos(a) * r1,
                    cx + std::sin(a) * r2, cy - std::cos(a) * r2, major ? 1.1f : 0.8f);
     }
 
     juce::Path bgArc;
     bgArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, startAng, endAng, true);
-    g.setColour(juce::Colour(0xFF0E1417));
-    g.strokePath(bgArc, juce::PathStrokeType(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour(juce::Colour(0xFF101012));
+    g.strokePath(bgArc, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     juce::Path valArc;
     valArc.addCentredArc(cx, cy, arcR, arcR, 0.0f, startAng, curAng, true);
-    g.setColour(juce::Colour(faceplate::kSilkRed).withAlpha(0.24f));
-    g.strokePath(valArc, juce::PathStrokeType(5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setColour(juce::Colour(faceplate::kSilkRed));
-    g.strokePath(valArc, juce::PathStrokeType(2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.strokePath(valArc, juce::PathStrokeType(2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
     auto cap = circle.reduced(6.2f);
     g.setColour(juce::Colours::black.withAlpha(0.55f));
     g.fillEllipse(cap.translated(0.0f, 1.8f));
 
-    juce::ColourGradient skirtGrad(juce::Colour(0xFF8A8680), cap.getX(), cap.getY(),
-                                   juce::Colour(0xFF2A2A28), cap.getX(), cap.getBottom(), false);
+    juce::ColourGradient skirtGrad(juce::Colour(0xFF3A3A3C), cap.getX(), cap.getY(),
+                                   juce::Colour(0xFF0C0C0E), cap.getX(), cap.getBottom(), false);
     g.setGradientFill(skirtGrad);
     g.fillEllipse(cap);
 
-    auto topFace = cap.reduced(2.4f);
-    juce::ColourGradient faceGrad(juce::Colour(0xFF364148), topFace.getX(), topFace.getY(),
-                                  juce::Colour(0xFF1C2227), topFace.getRight(), topFace.getBottom(), false);
+    auto topFace = cap.reduced(2.2f);
+    juce::ColourGradient faceGrad(juce::Colour(0xFF2E2E32), topFace.getX(), topFace.getY(),
+                                  juce::Colour(0xFF141416), topFace.getRight(), topFace.getBottom(), false);
     g.setGradientFill(faceGrad);
     g.fillEllipse(topFace);
     g.setColour(juce::Colours::white.withAlpha(0.16f));
@@ -323,20 +279,23 @@ HardwareWheel::HardwareWheel(juce::Colour accentCol, bool bipolarCenter)
 }
 
 void HardwareWheel::paint(juce::Graphics& g) {
-    auto b = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colour(0xFF1C1C1C).withMultipliedBrightness(0.40f));
-    g.fillRoundedRectangle(b, 3.0f);
-
-    auto wheel = b.reduced(4.0f, 6.0f);
-    g.setColour(juce::Colour(0xFF141414));
-    g.fillRoundedRectangle(wheel, 2.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.06f));
-    g.drawHorizontalLine(static_cast<int>(wheel.getY() + 1.0f), wheel.getX() + 1.0f, wheel.getRight() - 1.0f);
+    auto b = getLocalBounds().toFloat().reduced(0.5f, 0.0f);
+    auto wheel = b.reduced(2.0f, 1.0f);
+    juce::ColourGradient vert(juce::Colour(0xFF2C2C30), wheel.getCentreX(), wheel.getY(),
+                              juce::Colour(0xFF070708), wheel.getCentreX(), wheel.getBottom(), false);
+    g.setGradientFill(vert);
+    g.fillRoundedRectangle(wheel, 3.5f);
+    g.setColour(juce::Colours::white.withAlpha(0.12f));
+    g.fillRect(wheel.getX() + 0.6f, wheel.getY() + 3.0f, 1.5f, std::max(1.0f, wheel.getHeight() - 6.0f));
+    g.setColour(juce::Colours::black.withAlpha(0.50f));
+    g.fillRect(wheel.getRight() - 2.0f, wheel.getY() + 3.0f, 1.6f, std::max(1.0f, wheel.getHeight() - 6.0f));
 
     const float norm = static_cast<float>((getValue() - getMinimum()) / std::max(1e-6, getMaximum() - getMinimum()));
-    const float markerY = wheel.getBottom() - 4.0f - norm * (wheel.getHeight() - 8.0f);
-    g.setColour(juce::Colour(faceplate::kSilkWhite).withAlpha(0.9f));
-    g.drawHorizontalLine(static_cast<int>(markerY), wheel.getX() + 1.0f, wheel.getRight() - 1.0f);
+    const float markerY = wheel.getBottom() - 5.0f - norm * (wheel.getHeight() - 10.0f);
+    g.setColour(juce::Colour(0xFFC8C6C0));
+    g.fillRect(wheel.getX() + 2.0f, markerY - 0.7f, std::max(1.0f, wheel.getWidth() - 4.0f), 1.5f);
+    g.setColour(juce::Colours::black.withAlpha(0.65f));
+    g.fillRect(wheel.getX() + 2.0f, markerY + 0.9f, std::max(1.0f, wheel.getWidth() - 4.0f), 0.8f);
     juce::ignoreUnused(bipolarCenter_, accentCol_);
 }
 
@@ -458,10 +417,6 @@ public:
             hwButtons_[idx] = std::move(btn);
         }
 
-        bloomHost_.setInterceptsMouseClicks(false, false);
-        bloomHost_.setBounds(0, 0, 1, 1);
-        addChildComponent(bloomHost_);
-
         powerCap_.onClick = [this] { processor_.reboot(false); owner_.refreshFromProcessor(); };
         cartSlot_.onClick = [this] { owner_.openFileChooser(); };
         addAndMakeVisible(powerCap_);
@@ -549,17 +504,13 @@ public:
             view_.keyDown[static_cast<size_t>(i)] = btn->isDown();
             view_.keyHover[static_cast<size_t>(i)] = btn->isHovered();
         }
-        faceplate::BloomPass* bloom = nullptr;
-        if (getPeer() != nullptr) {
-            bloomHost_.setVisible(true);
-            if (!bloomAttached_)
-                bloomAttached_ = bloom_.attachFbo(bloomHost_);
-            if (bloomAttached_)
-                bloom = &bloom_;
-        }
-        juce::Image frame(juce::Image::ARGB, getWidth(), getHeight(), true);
-        faceplate::FaceplateFrame::composite(frame, view_, chassis_, bloom);
-        g.drawImageAt(frame, 0, 0);
+        const float ds = std::max(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        const int w = std::max(1, juce::roundToInt(static_cast<float>(getWidth()) * ds));
+        const int h = std::max(1, juce::roundToInt(static_cast<float>(getHeight()) * ds));
+        juce::Image frame(juce::Image::ARGB, w, h, true);
+        faceplate::FaceplateFrame::composite(frame, view_, chassis_, nullptr);
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        g.drawImageTransformed(frame, juce::AffineTransform::scale(1.0f / ds));
     }
 
     OpenAMTX802Processor& processor_;
@@ -572,9 +523,6 @@ public:
     faceplate::CartridgeSlot cartSlot_;
     faceplate::PhonesJack phones_;
     faceplate::ChassisBake chassis_;
-    faceplate::BloomPass bloom_;
-    juce::Component bloomHost_;
-    bool bloomAttached_ = false;
     faceplate::FaceplateView view_{};
     OpenAMTX802Processor::UiSnapshot snap_{};
     bool dragHover_ = false;
@@ -1359,7 +1307,7 @@ bool OpenAMTX802Editor::cartridgeSlotIsOnFaceForTest() const {
 }
 
 void OpenAMTX802Editor::paint(juce::Graphics& g) {
-    g.fillAll(juce::Colour(0xFF07090B));
+    g.fillAll(juce::Colour(0xFF101012));
 }
 
 void OpenAMTX802Editor::resized() {

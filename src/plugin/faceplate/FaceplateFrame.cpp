@@ -8,89 +8,147 @@
 namespace tx802::faceplate {
 namespace {
 
-juce::Colour inkColour(uint32_t argb) {
-    return juce::Colour(argb);
+juce::Font faceFont(const char* name, float size, int style) {
+    return juce::Font(juce::FontOptions(name, std::max(6.0f, size), style));
 }
 
-void drawSilkLine(juce::Graphics& g, SilkId id, uint32_t colour, bool bold, float kern, float xScale) {
+bool isModeKey(PanelKey key) {
+    const auto v = static_cast<uint8_t>(key);
+    return v >= static_cast<uint8_t>(PanelKey::PerfSelect)
+        && v <= static_cast<uint8_t>(PanelKey::Store);
+}
+
+bool isTgKey(PanelKey key) {
+    const auto v = static_cast<uint8_t>(key);
+    return v >= static_cast<uint8_t>(PanelKey::TG1)
+        && v <= static_cast<uint8_t>(PanelKey::TG8);
+}
+
+void drawSilkLine(juce::Graphics& g, SilkId id, juce::Colour colour, float size, bool bold, float kern) {
     const auto text = silkText(id);
     if (text.isEmpty()) return;
-    const auto r = silkPx(id);
-    auto font = juce::Font(juce::FontOptions(std::max(7.0f, static_cast<float>(r.getHeight()) * 0.86f),
-                                              bold ? juce::Font::bold : juce::Font::plain));
+    auto font = faceFont("Helvetica Neue", size, bold ? juce::Font::bold : juce::Font::plain);
     font.setExtraKerningFactor(kern);
-    g.setColour(inkColour(colour));
+    g.setColour(colour);
     g.setFont(font);
-    if (std::abs(xScale - 1.0f) > 0.001f) {
-        g.saveState();
-        g.addTransform(juce::AffineTransform::scale(xScale, 1.0f, static_cast<float>(r.getCentreX()),
-                                                     static_cast<float>(r.getCentreY())));
-        g.drawFittedText(text, r, juce::Justification::centred, 1, 0.6f);
-        g.restoreState();
-    } else {
-        g.drawFittedText(text, r, juce::Justification::centred, 1, 0.6f);
-    }
+    g.drawFittedText(text, silkPx(id), juce::Justification::centred, 1, 0.82f);
 }
 
-void blendSilk(juce::Image& target) {
-    juce::Image ink(juce::Image::ARGB, target.getWidth(), target.getHeight(), true);
-    {
-        juce::Graphics g(ink);
-        drawSilkLine(g, SilkId::Yamaha, kSilkWhite, false, 0.06f, 1.0f);
-        drawSilkLine(g, SilkId::Model, kSilkRed, true, 0.0f, 1.15f);
-        drawSilkLine(g, SilkId::Subtitle, kSilkWhite, false, 0.0f, 1.0f);
-        drawSilkLine(g, SilkId::PowerLabel, kSilkWhite, false, 0.0f, 1.0f);
-        drawSilkLine(g, SilkId::PhonesLabel, kSilkWhite, false, 0.0f, 1.0f);
-        drawSilkLine(g, SilkId::TgLabel, kSilkWhite, false, 0.0f, 1.0f);
-        drawSilkLine(g, SilkId::ModeLabel, kSilkWhite, false, 0.0f, 1.0f);
-        drawSilkLine(g, SilkId::CartridgeLabel, kSilkWhite, false, 0.0f, 1.0f);
-        drawSilkLine(g, SilkId::DataLabel, kSilkWhite, false, 0.0f, 1.0f);
-    }
-
-    juce::Image::BitmapData src(ink, juce::Image::BitmapData::readOnly);
-    juce::Image::BitmapData dst(target, juce::Image::BitmapData::readWrite);
-    for (int y = 0; y < target.getHeight(); ++y) {
-        for (int x = 0; x < target.getWidth(); ++x) {
-            const auto s = src.getPixelColour(x, y);
-            const float a = s.getFloatAlpha();
-            if (a <= 0.0f) continue;
-            const auto d = dst.getPixelColour(x, y);
-            const float lr = d.getFloatRed() * 0.92f;
-            const float lg = d.getFloatGreen() * 0.92f;
-            const float lb = d.getFloatBlue() * 0.92f;
-            const float ir = lr * 0.30f + s.getFloatRed() * 0.70f;
-            const float ig = lg * 0.30f + s.getFloatGreen() * 0.70f;
-            const float ib = lb * 0.30f + s.getFloatBlue() * 0.70f;
-            dst.setPixelColour(x, y, juce::Colour::fromFloatRGBA(
-                d.getFloatRed() * (1.0f - a) + ir * a,
-                d.getFloatGreen() * (1.0f - a) + ig * a,
-                d.getFloatBlue() * (1.0f - a) + ib * a,
-                1.0f));
-        }
-    }
+void drawPanelSilk(juce::Graphics& g) {
+    const auto white = juce::Colour(kSilkWhite);
+    const auto red = juce::Colour(kSilkRed);
+    drawSilkLine(g, SilkId::Yamaha, white, 13.0f, false, 0.26f);
+    drawSilkLine(g, SilkId::Model, red, 27.0f, true, 0.01f);
+    drawSilkLine(g, SilkId::Subtitle, white, 10.0f, false, 0.08f);
+    drawSilkLine(g, SilkId::PowerLabel, white, 9.0f, false, 0.14f);
+    drawSilkLine(g, SilkId::PhonesLabel, white, 9.0f, false, 0.12f);
+    drawSilkLine(g, SilkId::TgLabel, white, 9.5f, false, 0.04f);
+    drawSilkLine(g, SilkId::ModeLabel, white, 9.0f, false, 0.10f);
+    drawSilkLine(g, SilkId::CartridgeLabel, white, 9.0f, false, 0.12f);
+    drawSilkLine(g, SilkId::DataLabel, white, 9.0f, false, 0.10f);
 }
 
-} // namespace
+void drawKeyLegends(juce::Graphics& g, juce::Rectangle<float> rect, PanelKey key, bool down) {
+    auto ink = juce::Colour(kLegend);
+    auto sub = juce::Colour(0xFFD0D0CC);
+    if (down) {
+        ink = ink.withMultipliedBrightness(0.70f);
+        sub = sub.withMultipliedBrightness(0.70f);
+    }
 
-void drawKeyLegends(juce::Graphics& g, juce::Rectangle<int> rect, PanelKey key) {
-    struct Line { juce::String text; float size; };
+    if (isTgKey(key)) {
+        g.setColour(ink);
+        g.setFont(faceFont("Helvetica Neue", rect.getHeight() * 0.50f, juce::Font::bold));
+        g.drawText(primary(key), rect, juce::Justification::centred, false);
+        return;
+    }
+
+    if (isModeKey(key)) {
+        g.setColour(ink);
+        g.setFont(faceFont("Avenir Next Condensed", rect.getHeight() * 0.30f, juce::Font::bold));
+        g.drawFittedText(primary(key), rect.reduced(2.0f, 3.0f).toNearestInt(),
+                         juce::Justification::centred, 2, 0.78f);
+        return;
+    }
+
+    struct Line { juce::String text; juce::Colour colour; float size; };
     Line lines[3];
     int count = 0;
-    if (primary(key).isNotEmpty()) lines[count++] = { primary(key), rect.getHeight() * 0.40f };
-    if (secondary(key).isNotEmpty()) lines[count++] = { secondary(key), rect.getHeight() * 0.22f };
-    if (tertiary(key).isNotEmpty()) lines[count++] = { tertiary(key), rect.getHeight() * 0.18f };
+    if (primary(key).isNotEmpty())
+        lines[count++] = { primary(key), ink, rect.getHeight() * (tertiary(key).isNotEmpty() ? 0.30f : 0.40f) };
+    if (secondary(key).isNotEmpty())
+        lines[count++] = { secondary(key), sub, rect.getHeight() * 0.20f };
+    if (tertiary(key).isNotEmpty())
+        lines[count++] = { tertiary(key), sub, rect.getHeight() * 0.16f };
     float total = 0.0f;
     for (int i = 0; i < count; ++i) total += lines[i].size;
-    float y = static_cast<float>(rect.getY()) + (static_cast<float>(rect.getHeight()) - total) * 0.5f;
-    g.setColour(juce::Colour(kLegend));
+    float y = rect.getY() + (rect.getHeight() - total) * 0.48f;
     for (int i = 0; i < count; ++i) {
-        const int bandH = std::max(1, static_cast<int>(std::lround(lines[i].size)));
-        const auto band = juce::Rectangle<int>(rect.getX() + 1, static_cast<int>(std::lround(y)),
-                                                std::max(1, rect.getWidth() - 2), bandH);
-        g.setFont(juce::Font(juce::FontOptions(std::max(6.0f, lines[i].size * 0.92f))));
-        g.drawFittedText(lines[i].text, band, juce::Justification::centred, 1, 0.5f);
+        const auto band = juce::Rectangle<float>(rect.getX() + 1.0f, y, rect.getWidth() - 2.0f, lines[i].size);
+        g.setColour(lines[i].colour);
+        g.setFont(faceFont(i == 0 ? "Helvetica Neue" : "Avenir Next Condensed",
+                           std::max(7.0f, lines[i].size * 0.92f),
+                           i == 0 ? juce::Font::bold : juce::Font::plain));
+        g.drawFittedText(lines[i].text, band.toNearestInt(), juce::Justification::centred, 1, 0.7f);
         y += lines[i].size;
     }
+}
+
+void drawKeyCap(juce::Graphics& g, juce::Rectangle<float> rect, bool down, bool hover) {
+    g.setColour(juce::Colours::black.withAlpha(down ? 0.25f : 0.45f));
+    g.fillRoundedRectangle(rect.translated(0.5f, down ? 0.6f : 1.8f), 2.2f);
+
+    auto wall = rect.translated(0.0f, down ? 0.4f : 1.3f);
+    g.setColour(juce::Colour(0xFF08080A));
+    g.fillRoundedRectangle(wall, 2.2f);
+
+    auto face = rect.withTrimmedBottom(down ? 0.4f : 1.2f);
+    const auto top = down ? juce::Colour(0xFF121214)
+                          : (hover ? juce::Colour(0xFF34343A) : juce::Colour(0xFF2A2A2E));
+    const auto bot = down ? juce::Colour(0xFF08080A) : juce::Colour(0xFF121214);
+    juce::ColourGradient grad(top, face.getX(), face.getY(), bot, face.getRight(), face.getBottom(), false);
+    g.setGradientFill(grad);
+    g.fillRoundedRectangle(face, 2.0f);
+
+    g.setColour(juce::Colours::white.withAlpha(down ? 0.05f : 0.20f));
+    g.drawLine(face.getX() + 2.0f, face.getY() + 1.15f, face.getRight() - 2.0f, face.getY() + 1.15f, 1.05f);
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.drawLine(face.getX() + 2.0f, face.getBottom() - 1.0f, face.getRight() - 2.0f, face.getBottom() - 1.0f, 1.0f);
+}
+
+void drawKeys(juce::Graphics& g, const FaceplateView& view) {
+    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
+        const auto key = static_cast<PanelKey>(i);
+        const bool down = view.keyDown[static_cast<size_t>(i)];
+        const bool hover = view.keyHover[static_cast<size_t>(i)];
+        auto rect = panelKeyPx(key).toFloat().reduced(1.5f);
+        if (down) rect.translate(0.0f, 1.0f);
+        drawKeyCap(g, rect, down, hover);
+    }
+}
+
+void drawKeyLegendsAll(juce::Graphics& g, const FaceplateView& view) {
+    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
+        const auto key = static_cast<PanelKey>(i);
+        const bool down = view.keyDown[static_cast<size_t>(i)];
+        auto rect = panelKeyPx(key).toFloat().reduced(1.5f);
+        if (down) rect.translate(0.0f, 1.0f);
+        drawKeyLegends(g, rect, key, down);
+    }
+}
+
+void drawPowerCap(juce::Graphics& g) {
+    auto r = silkPx(SilkId::PowerCap).toFloat().reduced(2.0f);
+    juce::ColourGradient grad(juce::Colour(0xFF4C4A46), r.getX(), r.getY(),
+                              juce::Colour(0xFF1A1A1C), r.getX(), r.getBottom(), false);
+    g.setGradientFill(grad);
+    g.fillRoundedRectangle(r, 1.8f);
+    g.setColour(juce::Colours::white.withAlpha(0.28f));
+    g.drawLine(r.getX() + 2.0f, r.getY() + 1.4f, r.getRight() - 2.0f, r.getY() + 1.4f, 1.15f);
+    g.setColour(juce::Colour(0xFF0A0A0C));
+    g.fillRoundedRectangle(r.getCentreX() - 7.0f, r.getCentreY() - 1.1f, 14.0f, 2.2f, 0.6f);
+    g.setColour(juce::Colours::black.withAlpha(0.55f));
+    g.drawLine(r.getX() + 2.0f, r.getBottom() - 1.2f, r.getRight() - 2.0f, r.getBottom() - 1.2f, 1.0f);
 }
 
 void fillDot(juce::Graphics& g, float dx, float dy, float dotW, float dotH, juce::Colour colour) {
@@ -103,16 +161,11 @@ void fillDot(juce::Graphics& g, float dx, float dy, float dotW, float dotH, juce
 }
 
 void drawLcdField(juce::Graphics& g, const FaceplateView& view) {
-    const auto glass = silkPx(SilkId::LcdGlass);
+    const auto glass = silkPx(SilkId::LcdGlass).toFloat();
     if (view.romLoaded && view.displayOn) {
-        juce::ColourGradient rad(juce::Colour(kLcdCenter),
-                                 static_cast<float>(glass.getCentreX()),
-                                 static_cast<float>(glass.getCentreY()),
-                                 juce::Colour(kLcdEdge),
-                                 static_cast<float>(glass.getX()),
-                                 static_cast<float>(glass.getY()),
-                                 true);
-        g.setGradientFill(rad);
+        juce::ColourGradient field(juce::Colour(kLcdCenter), glass.getX(), glass.getY(),
+                                   juce::Colour(kLcdEdge), glass.getX(), glass.getBottom(), false);
+        g.setGradientFill(field);
         g.fillRect(glass);
         return;
     }
@@ -132,9 +185,8 @@ void drawLcdGlyphs(juce::Graphics& g, const FaceplateView& view) {
         const float dotH = charH / 8.0f;
         const float padX = (cellW - charW) * 0.5f;
         const float padY = (cellH - charH) * 0.5f;
-        const auto field = juce::Colour(kLcdCenter);
-        const auto unlitDot = field.withBrightness(std::max(0.0f, field.getBrightness() - 0.08f));
         const auto litDot = juce::Colour(kLcdGlyph);
+        const auto field = juce::Colour(kLcdCenter);
 
         for (int r = 0; r < HD44780::ROWS; ++r) {
             const auto& line = (r == 0) ? view.lcd.line0 : view.lcd.line1;
@@ -145,14 +197,17 @@ void drawLcdGlyphs(juce::Graphics& g, const FaceplateView& view) {
                 const bool underline = cursor && view.lcd.cursorOn;
                 const float colX = static_cast<float>(active.getX()) + static_cast<float>(c) * cellW + padX;
                 const float rowY = static_cast<float>(active.getY()) + static_cast<float>(r) * cellH + padY;
+                if (invert)
+                    fillDot(g, colX, rowY, charW, charH, litDot);
                 for (int py = 0; py < 8; ++py) {
                     uint8_t bits = glyph[static_cast<size_t>(py)];
                     if (underline && py == 7) bits = 0x1F;
                     if (invert) bits = static_cast<uint8_t>((~bits) & 0x1F);
                     for (int px = 0; px < 5; ++px) {
                         const bool on = ((bits >> (4 - px)) & 1) != 0;
+                        if (!on) continue;
                         fillDot(g, colX + static_cast<float>(px) * dotW, rowY + static_cast<float>(py) * dotH,
-                                dotW, dotH, on ? litDot : unlitDot);
+                                dotW, dotH, invert ? field : litDot);
                     }
                 }
             }
@@ -160,7 +215,7 @@ void drawLcdGlyphs(juce::Graphics& g, const FaceplateView& view) {
         return;
     }
     g.setColour(juce::Colour(kLcdHint));
-    g.setFont(juce::Font(juce::FontOptions(std::max(8.0f, glass.getHeight() * 0.28f))));
+    g.setFont(faceFont("Helvetica Neue", std::max(8.0f, glass.getHeight() * 0.26f), juce::Font::plain));
     const auto top = glass.withHeight(glass.getHeight() * 2 / 5);
     const auto bottom = glass.withTrimmedTop(glass.getHeight() * 3 / 5);
     g.drawFittedText(view.unpoweredLcdLine0, top, juce::Justification::centred, 1, 0.7f);
@@ -169,110 +224,78 @@ void drawLcdGlyphs(juce::Graphics& g, const FaceplateView& view) {
 
 void drawSharpLeds(juce::Graphics& g, const FaceplateView& view) {
     for (int i = 0; i < 8; ++i) {
-        const auto led = tgLedPx(i);
+        const auto led = tgLedPx(i).toFloat();
         if (view.tgLedOn[static_cast<size_t>(i)]) {
             g.setColour(juce::Colour(kLedOn));
             g.fillRect(led);
-            g.setColour(juce::Colour(0xFFFFE8E4));
-            g.fillRect(led.getX(), led.getY(), 1, 1);
+            g.setColour(juce::Colour(0xFFFF7A72));
+            g.fillRect(led.getX() + 1.0f, led.getY(), std::max(1.0f, led.getWidth() - 2.0f), 1.0f);
         } else {
             g.setColour(juce::Colour(kLedOff));
-            g.fillRect(led);
+            g.fillRoundedRectangle(led, 1.5f);
+            g.setColour(juce::Colours::black.withAlpha(0.40f));
+            g.drawRoundedRectangle(led, 1.5f, 0.6f);
         }
-    }
-}
-
-void drawKeys(juce::Graphics& g, const FaceplateView& view, ChassisBake& bake) {
-    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
-        const auto key = static_cast<PanelKey>(i);
-        const bool down = view.keyDown[static_cast<size_t>(i)];
-        const int state = down ? 2 : (view.keyHover[static_cast<size_t>(i)] ? 1 : 0);
-        const auto rect = panelKeyPx(key).translated(0, down ? 1 : 0);
-        g.setOpacity(1.0f);
-        g.drawImage(bake.keyCap(state), rect.toFloat());
-        drawKeyLegends(g, rect, key);
-    }
-}
-
-const juce::Image& restingPlate(ChassisBake& bake, int w, int h) {
-    static juce::Image cached;
-    static int cachedW = 0;
-    static int cachedH = 0;
-    if (cached.isValid() && cachedW == w && cachedH == h)
-        return cached;
-    cached = juce::Image(juce::Image::ARGB, w, h, true);
-    {
-        juce::Graphics g(cached);
-        g.drawImageAt(bake.litChassis(w, h), 0, 0);
-    }
-    {
-        juce::Graphics g(cached);
-        drawKeys(g, {}, bake);
-    }
-    cachedW = w;
-    cachedH = h;
-    return cached;
-}
-
-void drawChangedKeys(juce::Graphics& g, const FaceplateView& view, ChassisBake& bake, const juce::Image& chassis) {
-    for (int i = 0; i < static_cast<int>(PanelKey::Count); ++i) {
-        const bool down = view.keyDown[static_cast<size_t>(i)];
-        const bool hover = view.keyHover[static_cast<size_t>(i)];
-        if (!down && !hover) continue;
-        const auto key = static_cast<PanelKey>(i);
-        const auto hole = panelKeyPx(key).expanded(1);
-        g.saveState();
-        g.reduceClipRegion(hole);
-        g.drawImageAt(chassis, 0, 0);
-        g.restoreState();
-        const int state = down ? 2 : 1;
-        const auto rect = panelKeyPx(key).translated(0, down ? 1 : 0);
-        g.drawImage(bake.keyCap(state), rect.toFloat());
-        drawKeyLegends(g, rect, key);
     }
 }
 
 void drawGlassSpecular(juce::Graphics& g) {
     const auto glass = silkPx(SilkId::LcdGlass).toFloat();
-    g.setColour(juce::Colours::white.withAlpha(0.10f));
-    g.fillRect(glass.withHeight(glass.getHeight() * 0.40f));
-    g.setColour(juce::Colours::white.withAlpha(0.18f));
-    g.fillRect(glass.getX(), glass.getY(), glass.getWidth(), 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.32f));
+    g.fillRect(glass.getX(), glass.getY(), glass.getWidth(), 1.15f);
+    g.setColour(juce::Colours::black.withAlpha(0.20f));
+    g.fillRect(glass.getX(), glass.getBottom() - 1.05f, glass.getWidth(), 1.05f);
 }
 
+void withLayout(juce::Graphics& g, int w, int h) {
+    const float sx = static_cast<float>(w) / static_cast<float>(kRackPxW);
+    const float sy = static_cast<float>(h) / static_cast<float>(kRackPxH);
+    g.addTransform(juce::AffineTransform::scale(sx, sy));
+}
+
+} // namespace
+
 void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, ChassisBake& bake, BloomPass* bloomOrNull) {
+    juce::ignoreUnused(bloomOrNull);
     if (target.getWidth() < 1 || target.getHeight() < 1) return;
     const int w = target.getWidth();
     const int h = target.getHeight();
-    const auto& chassis = bake.litChassis(w, h);
-    const auto& plate = restingPlate(bake, w, h);
+
     {
         juce::Graphics g(target);
-        g.drawImageAt(plate, 0, 0);
-        drawChangedKeys(g, view, bake, chassis);
-        drawLcdField(g, view);
+        g.drawImageAt(bake.litChassis(w, h), 0, 0);
     }
-    auto emissive = BloomPass::makeEmissive(view, w, h);
-    if (bloomOrNull != nullptr) bloomOrNull->kawase(emissive);
-    else BloomPass::kawaseCpu(emissive);
-    BloomPass::addInto(target, emissive);
-    blendSilk(target);
     {
         juce::Graphics g(target);
+        withLayout(g, w, h);
+        drawKeys(g, view);
+        drawPowerCap(g);
+    }
+
+    auto emissive = BloomPass::makeEmissive(view, w, h);
+    BloomPass::kawaseCpu(emissive);
+    BloomPass::addInto(target, emissive);
+
+    {
+        juce::Graphics g(target);
+        withLayout(g, w, h);
+        drawLcdField(g, view);
         drawLcdGlyphs(g, view);
-        drawSharpLeds(g, view);
         if (view.romLoaded && view.displayOn)
             drawGlassSpecular(g);
-        auto power = silkPx(SilkId::PowerCap).toFloat().translated(0.0f, 1.0f).reduced(1.0f);
-        g.setColour(juce::Colour(0xFF101010));
-        g.fillRoundedRectangle(power, 2.0f);
+        drawSharpLeds(g, view);
+        drawKeyLegendsAll(g, view);
+        drawPanelSilk(g);
         if (view.cartInserted) {
-            g.setColour(juce::Colour(0xFF2A2A28));
-            g.fillRect(silkPx(SilkId::CartridgeWell).reduced(8, 10));
+            auto shell = silkPx(SilkId::CartridgeWell).toFloat().reduced(10.0f, 12.0f);
+            juce::ColourGradient card(juce::Colour(0xFF3A3A38), shell.getX(), shell.getY(),
+                                      juce::Colour(0xFF1A1A18), shell.getX(), shell.getBottom(), false);
+            g.setGradientFill(card);
+            g.fillRoundedRectangle(shell, 1.5f);
         }
         if (view.dragHover) {
             g.setColour(juce::Colour(kSilkRed));
-            g.drawRect(juce::Rectangle<int>(0, 0, target.getWidth(), target.getHeight()).reduced(2), 1);
+            g.drawRect(juce::Rectangle<int>(0, 0, kRackPxW, kRackPxH).reduced(2), 1);
         }
     }
 }

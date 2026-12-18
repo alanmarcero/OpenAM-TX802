@@ -132,45 +132,52 @@ void MiniKeyboard::mouseUp(const juce::MouseEvent&) {
 
 void MiniKeyboard::paint(juce::Graphics& g) {
     auto b = getLocalBounds().toFloat();
-    g.setColour(juce::Colour(0xFF1C1C1C));
+    juce::ColourGradient bed(juce::Colour(0xFF161618), 0.0f, 0.0f,
+                             juce::Colour(0xFF0C0C0E), 0.0f, b.getHeight(), false);
+    g.setGradientFill(bed);
     g.fillRect(b);
-
-    auto darken = [](juce::Colour c) {
-        return c.withBrightness(std::max(0.0f, c.getBrightness() - 0.08f));
-    };
+    g.setColour(juce::Colour(0xFF2A2A2C));
+    g.fillRect(0.0f, 0.0f, b.getWidth(), 2.0f);
 
     int wIdx = 0;
     for (int n = START_NOTE; n < START_NOTE + NUM_NOTES; ++n) {
         if (isBlackKey(n)) continue;
-        auto r = whiteKeyRect(wIdx++).reduced(0.4f, 0.2f);
+        auto r = whiteKeyRect(wIdx++).reduced(0.7f, 0.4f);
         const bool on = activeNotes_[static_cast<size_t>(n)];
-        if (on) r.translate(0.0f, 1.0f);
-        juce::Colour top(0xFFE6E2DA);
-        juce::Colour front(0xFFCFCBC3);
-        if (on) { top = darken(top); front = darken(front); }
-        auto face = r.withTrimmedBottom(r.getHeight() * 0.22f);
+        if (on) r.translate(0.0f, 1.2f);
+        auto face = r.withTrimmedBottom(r.getHeight() * 0.18f);
         auto lip = r.withTop(face.getBottom());
-        g.setColour(top);
+        juce::Colour topL = on ? juce::Colour(0xFFC8C2B6) : juce::Colour(0xFFF1EBE1);
+        juce::Colour topR = on ? juce::Colour(0xFFB4AEA2) : juce::Colour(0xFFD9D3C7);
+        juce::ColourGradient faceGrad(topL, face.getX(), face.getY(), topR, face.getRight(), face.getBottom(), false);
+        g.setGradientFill(faceGrad);
         g.fillRect(face);
-        g.setColour(front);
+        g.setColour(on ? juce::Colour(0xFFA39D92) : juce::Colour(0xFFC4BEB2));
         g.fillRect(lip);
-        g.setColour(juce::Colour(0xFF1A1A1A).withAlpha(0.35f));
-        g.drawRect(r, 0.6f);
+        g.setColour(juce::Colour(0xFF8E887E));
+        g.fillRect(face.getX(), face.getBottom() - 1.0f, face.getWidth(), 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(on ? 0.10f : 0.35f));
+        g.fillRect(face.getX(), face.getY(), face.getWidth(), 1.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.22f));
+        g.fillRect(r.getRight() - 1.1f, r.getY(), 1.1f, r.getHeight());
     }
 
     for (int n = START_NOTE; n < START_NOTE + NUM_NOTES; ++n) {
         if (!isBlackKey(n)) continue;
-        auto r = blackKeyRect(n);
+        auto r = blackKeyRect(n).reduced(0.4f, 0.0f);
         const bool on = activeNotes_[static_cast<size_t>(n)];
-        g.setColour(juce::Colours::black.withAlpha(0.45f));
-        g.fillRect(r.translated(1.0f, 2.0f));
-        if (on) r.translate(0.0f, 1.0f);
-        juce::Colour body(0xFF141414);
-        if (on) body = darken(body);
-        g.setColour(body);
+        g.setColour(juce::Colours::black.withAlpha(0.55f));
+        g.fillRect(r.translated(0.8f, 2.4f));
+        if (on) r.translate(0.0f, 1.1f);
+        juce::ColourGradient body(on ? juce::Colour(0xFF1A1A1C) : juce::Colour(0xFF2A2A2E),
+                                  r.getX(), r.getY(),
+                                  juce::Colour(0xFF050506), r.getRight(), r.getBottom(), false);
+        g.setGradientFill(body);
         g.fillRect(r);
-        g.setColour(juce::Colour(0xFF3A3A3A));
-        g.fillRect(r.getX(), r.getY(), r.getWidth(), 1.0f);
+        g.setColour(juce::Colours::white.withAlpha(on ? 0.06f : 0.16f));
+        g.fillRect(r.getX() + 1.0f, r.getY(), std::max(1.0f, r.getWidth() - 2.0f), 1.4f);
+        g.setColour(juce::Colours::black.withAlpha(0.45f));
+        g.fillRect(r.getRight() - 1.3f, r.getY(), 1.3f, r.getHeight());
     }
 }
 
