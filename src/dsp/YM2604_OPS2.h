@@ -74,7 +74,7 @@ private:
         uint8_t groupMaster = 0;
         bool oscKeySync = true;
         uint16_t lfoSpeed = 0x0200;
-        uint16_t lfoDelay = 0xFFFF;
+        uint16_t lfoDelay = 0x2600;
         uint8_t lfoMulti = 0;
         uint8_t lfoPmd = 0;
         uint8_t lfoPms = 0;
@@ -92,14 +92,16 @@ private:
         uint8_t modAmp = 0;
         uint8_t modEgBias = 0;
         int16_t ctrlPitchBias = 0;
-        uint8_t volumeGain = 220; // 0..255 from $57
+        uint8_t volumeAtten = 0; // 0..255 inverse attenuation from $57 (0=0 dB, 255=silent)
         bool ledOn = false;
 
-        // Shared TG LFO state
+        // Shared TG LFO state (XB223 $1C, $1E, $20, $22, $23)
         double lfoPhase = 0.0;
-        double lfoDelayEnv = 1.0;
-        double lfoSampleHold = 0.0;
-        double lfoLastOut = 0.0;
+        double lfoDelay1 = 1.0;       // Stage 1 dead-delay accumulator [0..1]
+        double lfoDelay2 = 1.0;       // Stage 2 linear-ramp accumulator [0..1]
+        uint8_t lfoSh = 0;            // 8-bit S&H LCG state
+        int8_t lfoLastRaw = 0;        // Undelayed signed LFO output [-128..127]
+        uint8_t lfoDelayEnvHi = 255;  // Delay ramp high byte [0..255]
     };
 
     struct OpState {
@@ -128,8 +130,9 @@ private:
 
         // Voice-local LFO (for LFO Multi mode)
         double lfoPhase = 0.0;
-        double lfoDelayEnv = 1.0;
-        double lfoSampleHold = 0.0;
+        double lfoDelay1 = 1.0;
+        double lfoDelay2 = 1.0;
+        uint8_t lfoSh = 0;
 
         std::array<OpState, NUM_OPS> ops{};
     };
@@ -138,7 +141,9 @@ private:
     void triggerVoiceKeyOn(int voiceIdx);
     void triggerVoiceKeyOff(int voiceIdx, bool fastDamp);
     void renderNativeSample(float& outL, float& outR, float* tgOutOpt);
-    void updateLfo(double& phase, double& delayEnv, double& sh, uint16_t speed, uint16_t delay, uint8_t wave, double& outVal);
+    static void updateLfo(double& phase, double& delay1, double& delay2, uint8_t& sh,
+                          int tgIdx, uint16_t speed, uint16_t delay, uint8_t wave,
+                          int8_t& outRaw, uint8_t& outDelayHi);
 
     static int32_t lookupSinExp(uint32_t phase10, int32_t atten12);
     static void initTables();
@@ -158,7 +163,8 @@ private:
     static std::array<double, 64> sEgRateLut_;
     static std::array<double, 256> sPortaRateLut_;
     static std::array<double, 256> sPegRateLut_;
-    static std::array<double, 257> sSin256_;
+    static std::array<double, 256> sVolAttenLut_;
+    static std::array<uint8_t, 64> sLfoSin64_;
 
     // Sub-CPU protocol state machine
     uint8_t curCmd_ = 0;
@@ -201,7 +207,6 @@ private:
     mutable float peakR_ = 0.0f;
     uint64_t subCpuCommands_ = 0;
     uint64_t keyOnCount_ = 0;
-    uint32_t rngState_ = 0x12345678;
 };
 
 } // namespace tx802

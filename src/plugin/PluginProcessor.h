@@ -252,6 +252,7 @@ private:
     juce::MemoryBlock capturePatchStateBlock();
     void applyPatchStateBlock(const juce::MemoryBlock& mb, bool preserveLocked = false);
     void updateLatencyOnMessageThread();
+    void clearAuxDelay() noexcept;
     juce::File userBanksDir() const;
     juce::File defaultSettingsFile() const;
 
@@ -295,6 +296,11 @@ private:
     std::array<bool, 128> activeMidiNotes_{};
     std::array<uint64_t, 16> activeNotesChLo_{};
     std::array<uint64_t, 16> activeNotesChHi_{};
+    static constexpr int kAuxDelayCh = 8;
+    static constexpr int kAuxDelaySize = suite::SafetyLimiter::kLookaheadSamples;
+    std::array<std::array<float, kAuxDelaySize>, kAuxDelayCh> auxDelayRing_{};
+    int auxDelayPos_ = 0;
+    bool auxDelayActive_ = false;
     std::vector<float> monoScratchR_;
 
     // DAW playhead MIDI clock bridge (24 PPQN)

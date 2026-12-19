@@ -13,7 +13,8 @@ std::array<double, 28> YM2604_OPS2::sPow2Shift_{};
 std::array<double, 64> YM2604_OPS2::sEgRateLut_{};
 std::array<double, 256> YM2604_OPS2::sPortaRateLut_{};
 std::array<double, 256> YM2604_OPS2::sPegRateLut_{};
-std::array<double, 257> YM2604_OPS2::sSin256_{};
+std::array<double, 256> YM2604_OPS2::sVolAttenLut_{};
+std::array<uint8_t, 64> YM2604_OPS2::sLfoSin64_{};
 
 void YM2604_OPS2::initTables() {
     static std::once_flag once;
@@ -44,8 +45,15 @@ void YM2604_OPS2::initTables() {
             sPortaRateLut_[r] = std::exp2((r - 180.0) / 24.0) * 2.2;
             sPegRateLut_[r] = std::exp2((r - 160.0) / 22.0) * 1.4;
         }
-        for (int i = 0; i <= 256; ++i) {
-            sSin256_[i] = std::sin((static_cast<double>(i) / 256.0) * (2.0 * kPi));
+        // YM3609 $101A attenuation law (verified from XB223 $E4F2): 1/32 oct (0.188 dB) per step, 255 = mute
+        for (int a = 0; a < 255; ++a) {
+            sVolAttenLut_[a] = std::exp2(-static_cast<double>(a) / 32.0);
+        }
+        sVolAttenLut_[255] = 0.0;
+        // Clean-room quarter-wave 7-bit LFO sine table matching XB223 $E348-$E387 symmetry (within 1 LSB)
+        for (int i = 0; i < 64; ++i) {
+            double s = std::sin(((i + 0.5) / 128.0) * kPi) * 127.0;
+            sLfoSin64_[i] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(s)), 0, 127));
         }
     });
 }
@@ -335,9 +343,9 @@ void YM2604_OPS2::executeSubCpuCommand(uint8_t cmd, const uint8_t* d, int len) {
             tg.ctrlPitchBias = static_cast<int16_t>((d[3] << 8) | d[4]);
             break;
         }
-        case 0x57: { // TG Output Volume: d[0] = tg*2 + 1 (or tg*2), d[1] = gain 0..255
+        case 0x57: { // TG Output Volume: d[0] = tg*2 + 1 (or tg*2), d[1] = inverse attenuation (0=0 dB, 255=silent)
             int tg = (d[0] >> 1) & 0x07;
-            tgs_[tg].volumeGain = d[1];
+            tgs_[tg].volumeAtten = d[1];
             break;
         }
         case 0x5F: {
@@ -432,19 +440,17 @@ void YM2604_OPS2::triggerVoiceKeyOn(int voiceIdx) {
     v.pegStage = 0;
     v.pegCurrent = static_cast<double>(v.pegLevel[3]);
 
-    // LFO Key Sync ($D1A4 sends 0x2600 when LFD == 0 -> instant LFO with zero ramp delay)
-    bool instantLfo = (mtg.lfoDelay >= 0x2500);
+    // LFO Key Sync & 2-stage delay reset (XB223 $E87F-$E8C1: instant threshold is $2600, phase resets to $7FFF)
+    const bool instantLfo = (mtg.lfoDelay == 0x2600);
+    double& lfoPhase = mtg.lfoMulti ? v.lfoPhase : mtg.lfoPhase;
+    double& lfoDelay1 = mtg.lfoMulti ? v.lfoDelay1 : mtg.lfoDelay1;
+    double& lfoDelay2 = mtg.lfoMulti ? v.lfoDelay2 : mtg.lfoDelay2;
+    if (!instantLfo) {
+        lfoDelay1 = 0.0;
+        lfoDelay2 = 0.0;
+    }
     if (mtg.lfoKeySync) {
-        if (mtg.lfoMulti) {
-            v.lfoPhase = 0.0;
-            v.lfoDelayEnv = instantLfo ? 1.0 : 0.0;
-        } else {
-            mtg.lfoPhase = 0.0;
-            mtg.lfoDelayEnv = instantLfo ? 1.0 : 0.0;
-        }
-    } else if (instantLfo) {
-        v.lfoDelayEnv = 1.0;
-        mtg.lfoDelayEnv = 1.0;
+        lfoPhase = static_cast<double>(0x7FFF) / 65536.0;
     }
 
     for (int i = 0; i < 6; ++i) {
@@ -473,64 +479,78 @@ void YM2604_OPS2::triggerVoiceKeyOff(int voiceIdx, bool fastDamp) {
     }
 }
 
-void YM2604_OPS2::updateLfo(double& phase, double& delayEnv, double& sh, uint16_t speed, uint16_t delay, uint8_t wave, double& outVal) {
-    // TX802 16-bit LFO speed ($30) is a direct 24-bit phase increment at NATIVE_RATE:
-    // LFS=0 (0x0016) -> 0.064 Hz, LFS=35 (0x07BC) -> 5.79 Hz, LFS=70 (0x1680) -> 16.86 Hz, LFS=99 (0x43BC) -> 50.74 Hz.
-    double hz = std::clamp(static_cast<double>(speed) * (NATIVE_RATE / 16777216.0), 0.02, 60.0);
-    double inc = hz / NATIVE_RATE;
-    double oldPhase = phase;
+void YM2604_OPS2::updateLfo(double& phase, double& delay1, double& delay2, uint8_t& sh,
+                            int tgIdx, uint16_t speed, uint16_t delay, uint8_t wave,
+                            int8_t& outRaw, uint8_t& outDelayHi) {
+    // XB223 IC11 timer tick: E-clock 9.4265MHz/4, OCR1=$2FDE (12254) -> 192.31475 Hz.
+    // Relative to OPS2 NATIVE_RATE (9.4265MHz/192): (192 / (4 * 12254)) = 48 / 12254 ticks/sample.
+    constexpr double kLfoTickPerSample = 48.0 / 12254.0;
+    static constexpr uint8_t kShSeeds[NUM_TGS] = {0x01, 0x03, 0x05, 0x07, 0x0B, 0x0D, 0x11, 0x13};
+
+    // 2-stage LFO delay (XB223 $E2AC-$E2CB): Stage 1 dead delay ($1C), then Stage 2 linear ramp ($1E)
+    if (delay == 0x2600) {
+        delay1 = 1.0;
+        delay2 = 1.0;
+    } else {
+        const double delayInc = (static_cast<double>(delay) / 65535.0) * kLfoTickPerSample;
+        if (delay1 < 1.0) {
+            delay1 = std::min(1.0, delay1 + delayInc);
+        } else if (delay2 < 1.0) {
+            delay2 = std::min(1.0, delay2 + delayInc);
+        }
+    }
+    outDelayHi = static_cast<uint8_t>(std::min<uint32_t>(255u, static_cast<uint32_t>(delay2 * 65535.0) >> 8));
+
+    // 16-bit phase accumulator advance; detect signed 16-bit overflow (0x7FFF -> 0x8000, i.e. crossing 0.5)
+    const double oldPhase = phase;
+    const double inc = (static_cast<double>(speed) / 65536.0) * kLfoTickPerSample;
     phase += inc;
-    if (phase >= 1.0) {
+    const bool crossedHalf = (oldPhase < 0.5 && phase >= 0.5);
+    if (phase >= 1.0)
         phase -= 1.0;
-        // Sample & Hold new random value
-        rngState_ = rngState_ * 1664525u + 1013904223u;
-        sh = (static_cast<int32_t>(rngState_) / 2147483648.0);
-    }
 
-    // LFO delay ramp (verified from $D1A4: LFD=0 sends 0x2600 -> instant; LFD=99 sends 0x0080 -> ~4s)
-    if (delay >= 0x2500) {
-        delayEnv = 1.0;
-    } else if (delayEnv < 1.0) {
-        double rampSec = (delay == 0) ? 4.0 : std::clamp(640.0 / static_cast<double>(delay), 0.015, 4.5);
-        delayEnv = std::min(1.0, delayEnv + 1.0 / (rampSec * NATIVE_RATE));
-    }
-
-    double raw = 0.0;
-    switch (wave % 6) {
-        case 0: // Triangle
-            raw = (phase < 0.25) ? (phase * 4.0) : ((phase < 0.75) ? (2.0 - phase * 4.0) : (phase * 4.0 - 4.0));
-            break;
-        case 1: // Saw Down
-            raw = 1.0 - 2.0 * phase;
-            break;
-        case 2: // Saw Up
-            raw = 2.0 * phase - 1.0;
-            break;
-        case 3: // Square
-            raw = (phase < 0.5) ? 1.0 : -1.0;
-            break;
-        case 4: { // Sine (256-entry linearly interpolated LUT)
-            double pos = phase * 256.0;
-            int ip = static_cast<int>(pos);
-            if (static_cast<double>(ip) > pos) --ip;
-            int idx = ip & 255;
-            double frac = pos - static_cast<double>(ip);
-            raw = sSin256_[idx] + (sSin256_[idx + 1] - sSin256_[idx]) * frac;
+    const uint16_t p16 = static_cast<uint16_t>(phase * 65536.0);
+    const uint8_t a = static_cast<uint8_t>(p16 >> 8);
+    const uint8_t w = (wave < 6) ? wave : 0; // XB223 $E2E3-$E2E7: wave >= 6 wraps to 0
+    switch (w) {
+        case 0: { // Triangle ($E2FD-$E307)
+            uint8_t hi = static_cast<uint8_t>((p16 << 1) >> 8);
+            if (p16 & 0x8000u) hi = static_cast<uint8_t>(~hi);
+            outRaw = static_cast<int8_t>(static_cast<uint8_t>(hi + 0x80u));
             break;
         }
-        case 5: // Sample & Hold
-            if (oldPhase > phase) {}
-            raw = sh;
+        case 1: // Saw Down ($E309-$E30A)
+            outRaw = static_cast<int8_t>(static_cast<uint8_t>(~a));
+            break;
+        case 2: // Saw Up ($E30A)
+            outRaw = static_cast<int8_t>(a);
+            break;
+        case 3: // Square ($E30C-$E312)
+            outRaw = (a & 0x80u) ? static_cast<int8_t>(-128) : static_cast<int8_t>(127);
+            break;
+        case 4: { // Sine ($E314-$E328)
+            uint8_t b = a & 0x3Fu;
+            if (a & 0x40u) b ^= 0x3Fu;
+            uint8_t m = sLfoSin64_[b];
+            if (a & 0x80u) m = static_cast<uint8_t>(~m);
+            outRaw = static_cast<int8_t>(m);
+            break;
+        }
+        case 5: // Sample & Hold ($E32A-$E347): updates on 0x7FFF->0x8000 overflow with per-TG 8-bit LCG
+            if (crossedHalf) {
+                sh = static_cast<uint8_t>(sh * 0xB3u + kShSeeds[tgIdx & 7]);
+            }
+            outRaw = static_cast<int8_t>(sh);
             break;
     }
-    outVal = raw * delayEnv;
 }
 
 void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) {
     // 1. Advance shared TG LFOs
     for (int t = 0; t < NUM_TGS; ++t) {
         auto& tg = tgs_[t];
-        updateLfo(tg.lfoPhase, tg.lfoDelayEnv, tg.lfoSampleHold, tg.lfoSpeed, tg.lfoDelay, tg.lfoWave, tg.lfoLastOut);
+        updateLfo(tg.lfoPhase, tg.lfoDelay1, tg.lfoDelay2, tg.lfoSh, t,
+                  tg.lfoSpeed, tg.lfoDelay, tg.lfoWave, tg.lfoLastRaw, tg.lfoDelayEnvHi);
     }
 
     // 2. Render all 16 voices into 8 TG stereo/mono buses
@@ -595,20 +615,28 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
             }
         }
 
-        // LFO value (either shared master TG or voice-local if LFO Multi)
-        double lfoVal = mtg.lfoLastOut;
+        // LFO undelayed raw sample + delay envelope high byte (shared master TG or voice-local if LFO Multi)
+        int8_t lfoRaw = mtg.lfoLastRaw;
+        uint8_t delayEnvHi = mtg.lfoDelayEnvHi;
         if (mtg.lfoMulti) {
-            updateLfo(v.lfoPhase, v.lfoDelayEnv, v.lfoSampleHold, mtg.lfoSpeed, mtg.lfoDelay, mtg.lfoWave, lfoVal);
+            updateLfo(v.lfoPhase, v.lfoDelay1, v.lfoDelay2, v.lfoSh, masterTgIdx,
+                      mtg.lfoSpeed, mtg.lfoDelay, mtg.lfoWave, lfoRaw, delayEnvHi);
         }
 
-        // Total LFO Pitch Modulation (in 4096/octave counts)
-        // PMS ($39): 0..255 (max ~1 octave at PMS=7, PMD=99)
-        double pmDepth = std::min(1.0, (mtg.lfoPmd + mtg.modPitch) / 255.0);
-        double lfoPitchMod = lfoVal * pmDepth * (mtg.lfoPms / 255.0) * 1024.0;
+        // Total LFO Pitch Modulation (exact XB223 $E607-$E62E math -> 16384/oct * 0.25 = 4096/oct).
+        // LFD gates ONLY lfoPmd; real-time modPitch ($52 d[0]) is added after delay gating.
+        const uint32_t delayedPmd = (static_cast<uint32_t>(mtg.lfoPmd) * delayEnvHi) >> 8;
+        const uint8_t totalPmd = static_cast<uint8_t>(std::min<uint32_t>(255u, delayedPmd + mtg.modPitch));
+        const uint8_t absLfo = static_cast<uint8_t>((lfoRaw < 0) ? -static_cast<int>(lfoRaw) : static_cast<int>(lfoRaw));
+        const uint8_t absSignedPms = static_cast<uint8_t>((static_cast<uint32_t>(absLfo) * mtg.lfoPms) >> 8);
+        const int32_t pmProd = static_cast<int32_t>(static_cast<uint32_t>(absSignedPms) * totalPmd);
+        const int32_t pitchMod16 = ((lfoRaw < 0) ? -pmProd : pmProd) >> 1;
+        const double lfoPitchMod = static_cast<double>(pitchMod16) * 0.25;
 
-        // Total LFO Amplitude Modulation (unipolar 0..1 -> 0..1024 log attenuation)
-        double amDepth = std::min(1.0, (mtg.lfoAmd + mtg.modAmp) / 255.0);
-        double lfoAmpMod = (0.5 - 0.5 * lfoVal) * amDepth; // 0 = peak, 1 = deepest trough
+        // Total LFO Amplitude Modulation (XB223 $E4BD-$E4D5: LFD gates ONLY lfoAmd, not modAmp $52 d[1])
+        const uint32_t delayedAmd = (static_cast<uint32_t>(mtg.lfoAmd) * delayEnvHi) >> 8;
+        const double amDepth = static_cast<double>(std::min<uint32_t>(255u, delayedAmd + mtg.modAmp)) / 255.0;
+        const double lfoAmpMod = (static_cast<double>(127 - static_cast<int>(lfoRaw)) / 255.0) * amDepth; // 0=peak, 1=trough
 
         // Effective base pitch for Ratio mode:
         // Verified from XB224 ROM:
@@ -981,7 +1009,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
     double mixII = 0.0;
 
     for (int t = 0; t < NUM_TGS; ++t) {
-        double gain = (static_cast<double>(tgs_[t].volumeGain) / 255.0)
+        double gain = sVolAttenLut_[tgs_[t].volumeAtten]
                     * static_cast<double>(tgVolumeTrim_[static_cast<size_t>(t)]);
         double tgSig = tgSum[t] * gain;
 

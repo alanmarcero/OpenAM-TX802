@@ -141,11 +141,17 @@ void OpenAMTX802Processor::saveDefaultSettings() {
 }
 
 void OpenAMTX802Processor::updateLatencyOnMessageThread() {
-    const auto mode = static_cast<suite::SafetyLimiter::Mode>(std::clamp(extSettings_.rt.limiterMode, 0, 3));
-    const int lat = (!extSettings_.rt.zeroLatencyMode && mode == suite::SafetyLimiter::Mode::Lookahead)
-                  ? suite::SafetyLimiter::kLookaheadSamples : 0;
+    const auto mode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
+    const int lat = suite::SafetyLimiter::latencyForMode(mode);
     if (getLatencySamples() != lat)
         setLatencySamples(lat);
+}
+
+void OpenAMTX802Processor::clearAuxDelay() noexcept {
+    for (auto& ch : auxDelayRing_)
+        ch.fill(0.0f);
+    auxDelayPos_ = 0;
+    auxDelayActive_ = false;
 }
 
 bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, const juce::String& sourceName, juce::String& msg) {
@@ -345,10 +351,12 @@ void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     const int allocSize = std::max(4096, samplesPerBlock);
     monoScratchR_.assign(static_cast<size_t>(allocSize), 0.0f);
 
+    const auto limMode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
     postFx_.prepare(currentSampleRate_);
     postFx_.reset();
     limiter_.prepare(currentSampleRate_);
-    limiter_.reset();
+    limiter_.setMode(limMode);
+    clearAuxDelay();
     midiOutFramer_.reset();
     lastHostPlaying_ = false;
     clockPhasePulses_ = 0.0;
@@ -359,10 +367,7 @@ void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
         board_.synth().panicAllVoices();
     }
 
-    const auto mode = static_cast<suite::SafetyLimiter::Mode>(std::clamp(extSettings_.rt.limiterMode, 0, 3));
-    const int lat = (!extSettings_.rt.zeroLatencyMode && mode == suite::SafetyLimiter::Mode::Lookahead)
-                  ? suite::SafetyLimiter::kLookaheadSamples : 0;
-    setLatencySamples(lat);
+    setLatencySamples(suite::SafetyLimiter::latencyForMode(limMode));
     isPrepared_.store(true, std::memory_order_release);
 }
 
@@ -373,6 +378,7 @@ void OpenAMTX802Processor::releaseResources() {
 void OpenAMTX802Processor::reset() {
     postFx_.reset();
     limiter_.reset();
+    clearAuxDelay();
     midiOutFramer_.reset();
     activeMidiNotes_.fill(false);
     activeNotesChLo_.fill(0);
@@ -753,13 +759,37 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     postFx_.process(outL, renderR, numSamples, rt.postFx, hostBpm);
 
     // Master output trim (dB) + Safety Limiter
-    const auto limMode = rt.zeroLatencyMode && rt.limiterMode == static_cast<int>(suite::SafetyLimiter::Mode::Lookahead)
-                       ? suite::SafetyLimiter::Mode::Brickwall
-                       : static_cast<suite::SafetyLimiter::Mode>(std::clamp(rt.limiterMode, 0, 3));
+    const auto limMode = suite::SafetyLimiter::effectiveMode(rt.limiterMode, rt.zeroLatencyMode);
     limiter_.setMasterVolumeDb(rt.masterVolumeDb);
     limiter_.setMode(limMode);
     limiter_.setCeilingDb(rt.limiterCeilingDb);
     limiter_.process(outL, renderR, numSamples);
+
+    // Match Main Output's 64-sample Lookahead PDC latency on active TG aux output buses (without limiting dry stems)
+    const bool delayAux = (limMode == suite::SafetyLimiter::Mode::Lookahead);
+    if (delayAux && !auxDelayActive_) {
+        clearAuxDelay();
+    }
+    auxDelayActive_ = delayAux;
+    if (delayAux && anyAuxBus) {
+        for (int i = 0; i < numSamples; ++i) {
+            const size_t pos = static_cast<size_t>(auxDelayPos_);
+            for (int t = 0; t < kAuxDelayCh; ++t) {
+                if (tgPtrs[t] == nullptr) {
+                    auxDelayRing_[static_cast<size_t>(t)][pos] = 0.0f;
+                    continue;
+                }
+                const float dry = tgPtrs[t][i];
+                tgPtrs[t][i] = auxDelayRing_[static_cast<size_t>(t)][pos];
+                auxDelayRing_[static_cast<size_t>(t)][pos] = dry;
+            }
+            auxDelayPos_ = (auxDelayPos_ + 1) & (kAuxDelaySize - 1);
+        }
+    } else if (delayAux) {
+        for (auto& ch : auxDelayRing_)
+            ch.fill(0.0f);
+        auxDelayPos_ = 0;
+    }
 
     // Standalone Metronome & WAV recorder tap
     auto& bridge = suite::StandaloneAudioBridge::instance();
