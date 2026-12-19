@@ -1,5 +1,6 @@
 #include "../src/hw/TX802Board.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -107,8 +108,237 @@ static bool testCpuIsa() {
     return true;
 }
 
+
+static double measureZeroCrossFreq(const std::vector<float>& buf, size_t start, size_t count, double sampleRate) {
+    if (start + count > buf.size() || count < 32) return 0.0;
+    int first = -1;
+    int last = -1;
+    int crossings = 0;
+    for (size_t i = start + 1; i < start + count; ++i) {
+        if (buf[i - 1] <= 0.0f && buf[i] > 0.0f) {
+            if (first < 0) first = static_cast<int>(i);
+            last = static_cast<int>(i);
+            ++crossings;
+        }
+    }
+    if (crossings < 2 || last <= first) return 0.0;
+    return sampleRate * static_cast<double>(crossings - 1) / static_cast<double>(last - first);
+}
+
+static bool testDspRegressions() {
+    std::cout << "[1b/6] Testing DSP regressions (cmd $57, LFO depth/LFD/key-sync/S&H)...\n";
+    constexpr double kSr = YM2604_OPS2::NATIVE_RATE;
+    auto setupCarrier = [](YM2604_OPS2& s, int tg, uint8_t volAtten) {
+        auto sc = [&](uint8_t c) { s.receiveSubCpuByte(false, c); };
+        auto sd = [&](uint8_t d) { s.receiveSubCpuByte(true, d); };
+        const uint8_t voiceIdx = static_cast<uint8_t>(tg * 2);
+        s.setHostSampleRate(kSr);
+        s.setMixLatch1(static_cast<uint8_t>(~(1u << tg)));
+        s.setMixLatch2(static_cast<uint8_t>(~(1u << tg)));
+        sc(0x5F); sd(static_cast<uint8_t>(tg));
+        sc(0x0F); sd(static_cast<uint8_t>(0x40 | tg));
+        sc(0x0E); sd(5);
+        sc(0x00); sd(63); sd(63); sd(63); sd(63);
+        sc(0x04); sd(0); sd(0); sd(0); sd(63);
+        sc(0x08); sd(0x00); sd(0x00); // Ratio 1.0
+        sc(0x0B); sd(0x40 | (7 << 3)); // Carrier, AMS=7
+        sc(0x1E); sd(voiceIdx);
+        sc(0x1F); sd(31 << 3); // Alg 32 (pure carrier)
+        sc(0x57); sd(static_cast<uint8_t>(tg * 2 + 1)); sd(volAtten);
+        sc(0x4F); sd(static_cast<uint8_t>(tg));
+        sc(0x3A); sd(0x00); sd(0x00);
+        sc(0x72); sd(voiceIdx);
+        sc(0x73); sd(0xA3); sd(0x2C); // 440.0 Hz (0xA32C in 4096/oct with 0 tgTune)
+        sc(0x74); sd(0xA3); sd(0x2C);
+        sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+    };
+    auto peakRange = [](const std::vector<float>& buf, size_t start, size_t count) {
+        float pk = 0.0f;
+        for (size_t i = start; i < start + count && i < buf.size(); ++i)
+            pk = std::max(pk, std::abs(buf[i]));
+        return pk;
+    };
+    auto send = [](YM2604_OPS2& s, uint8_t cmd, std::initializer_list<uint8_t> data) {
+        s.receiveSubCpuByte(false, cmd);
+        for (uint8_t b : data) s.receiveSubCpuByte(true, b);
+    };
+
+    // TX802-001: Built-in CompanionDataRom $6C00 polarity & OutVol=95/99 scaling + direct $57 gain law
+    CompanionDataRom cdr;
+    const uint8_t v0 = cdr.readBank(0, 0x0C00 + 0);
+    const uint8_t v95 = cdr.readBank(0, 0x0C00 + 95);
+    const uint8_t v99 = cdr.readBank(0, 0x0C00 + 99);
+    const uint8_t v127 = cdr.readBank(0, 0x0C00 + 127);
+    if (v0 != 255 || v95 != 20 || v99 != 17 || v127 != 0) {
+        std::cerr << "  FAIL: CompanionDataRom $6C00 mismatch (v0=" << int(v0)
+                  << " v95=" << int(v95) << " v99=" << int(v99) << " v127=" << int(v127) << ")\n";
+        return false;
+    }
+    auto renderVolPeak = [&](uint8_t atten) {
+        YM2604_OPS2 s;
+        setupCarrier(s, 0, atten);
+        send(s, 0x81, {0x00});
+        std::vector<float> l(2048), r(2048);
+        s.renderBlock(l.data(), r.data(), 2048);
+        return peakRange(l, 512, 1536);
+    };
+    const float pk0 = renderVolPeak(0);
+    const float pk17 = renderVolPeak(17);
+    const float pk255 = renderVolPeak(255);
+    const double db17 = 20.0 * std::log10(std::max(1e-9f, pk17 / std::max(1e-9f, pk0)));
+    if (!(pk0 > 0.1f && pk255 == 0.0f && std::abs(db17 - (-3.20)) < 0.25)) {
+        std::cerr << "  FAIL: cmd $57 attenuation law wrong (pk0=" << pk0 << " pk17=" << pk17
+                  << " db17=" << db17 << " pk255=" << pk255 << ")\n";
+        return false;
+    }
+
+    // TX802-002 (a) & TX802-003 (b): Square wave LKS=ON resets to $7FFF -> crosses to -128 on tick 1;
+    // PMD=255, PMS=255 swings +11.77 / -11.86 semitones (~868.4 Hz / ~221.8 Hz around 440 Hz).
+    {
+        YM2604_OPS2 s;
+        setupCarrier(s, 0, 0);
+        send(s, 0x30, {0x16, 0x80}); // LFS=70 (~16.90 Hz -> half-cycle ~29.6 ms)
+        send(s, 0x32, {0x26, 0x00}); // LFD=0 (instant)
+        send(s, 0x38, {255});        // PMD=99
+        send(s, 0x39, {255});        // PMS=7
+        send(s, 0x40, {3});          // Square
+        send(s, 0x4C, {1});          // LKS=ON
+        send(s, 0x81, {0x00});
+        const int n = static_cast<int>(kSr * 0.06);
+        std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+        s.renderBlock(l.data(), r.data(), n);
+        const double fLow = measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020), kSr);
+        const double fHigh = measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.034), static_cast<size_t>(kSr * 0.020), kSr);
+        if (fLow < 218.0 || fLow > 226.0 || fHigh < 855.0 || fHigh > 882.0) {
+            std::cerr << "  FAIL: LFO PMD/PMS depth or LKS=$7FFF wrong (fLow=" << fLow
+                      << " expected ~221.8, fHigh=" << fHigh << " expected ~868.4)\n";
+            return false;
+        }
+    }
+
+    // TX802-002 (b): LFD=99 (0x0080) must NOT delay modPitch or modAmp ($52), while gating lfoPmd/lfoAmd
+    {
+        auto runMod = [&](uint8_t lfoPmd, uint8_t lfoAmd, uint8_t modPitch, uint8_t modAmp) {
+            YM2604_OPS2 s;
+            setupCarrier(s, 0, 0);
+            send(s, 0x30, {0x16, 0x80}); // 16.9 Hz
+            send(s, 0x32, {0x00, 0x80}); // LFD=99 (2.662 s dead + 2.662 s ramp)
+            send(s, 0x38, {lfoPmd});
+            send(s, 0x41, {lfoAmd});
+            send(s, 0x39, {255});        // PMS=7
+            send(s, 0x40, {3});          // Square
+            send(s, 0x4C, {1});          // LKS=ON
+            send(s, 0x52, {modPitch, modAmp, 0, 0, 0});
+            send(s, 0x81, {0x00});
+            const int n = static_cast<int>(kSr * 0.06);
+            std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+            s.renderBlock(l.data(), r.data(), n);
+            return l;
+        };
+        const auto mp = runMod(0, 0, 255, 0);
+        const double fLowMp = measureZeroCrossFreq(mp, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020), kSr);
+        const auto ma = runMod(0, 0, 0, 255);
+        const float pkNegMa = peakRange(ma, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020));
+        const float pkPosMa = peakRange(ma, static_cast<size_t>(kSr * 0.034), static_cast<size_t>(kSr * 0.020));
+        const auto gated = runMod(255, 255, 0, 0);
+        const double fGated = measureZeroCrossFreq(gated, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020), kSr);
+        const float pkNegG = peakRange(gated, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020));
+        const float pkPosG = peakRange(gated, static_cast<size_t>(kSr * 0.034), static_cast<size_t>(kSr * 0.020));
+        if (fLowMp < 218.0 || fLowMp > 226.0 || pkPosMa <= pkNegMa * 10.0f ||
+            fGated < 432.0 || fGated > 448.0 || pkPosG > pkNegG * 1.1f) {
+            std::cerr << "  FAIL: LFD modPitch/modAmp gating wrong (fLowMp=" << fLowMp
+                      << " pkNegMa=" << pkNegMa << " pkPosMa=" << pkPosMa
+                      << " fGated=" << fGated << " pkNegG=" << pkNegG << " pkPosG=" << pkPosG << ")\n";
+            return false;
+        }
+    }
+
+    // TX802-003 (a): 2-stage LFO delay at LFD=99 (0x0080): dead until ~2.662 s, ~half at 3.994 s, full at 5.325 s
+    {
+        YM2604_OPS2 s;
+        setupCarrier(s, 0, 0);
+        send(s, 0x30, {0x16, 0x80}); // 16.9 Hz (cycle ~59.16 ms)
+        send(s, 0x32, {0x00, 0x80}); // LFD=99
+        send(s, 0x38, {255});
+        send(s, 0x39, {255});
+        send(s, 0x40, {3});          // Square
+        send(s, 0x4C, {1});          // LKS=ON
+        send(s, 0x81, {0x00});
+        // Render 5.5 s in 0.01 s chunks, tracking min frequency inside 65 ms windows around 2.55 s, 4.00 s, 5.45 s
+        auto sampleMinFreq = [&](double targetSec) {
+            const size_t win = static_cast<size_t>(kSr * 0.012);
+            const size_t targetStart = static_cast<size_t>(kSr * targetSec);
+            std::vector<float> buf(static_cast<size_t>(kSr * 0.08)), dummy(static_cast<size_t>(kSr * 0.08));
+            s.renderBlock(buf.data(), dummy.data(), static_cast<int>(buf.size()));
+            double minF = 1e9;
+            for (size_t off = 0; off + win <= buf.size(); off += static_cast<size_t>(kSr * 0.005)) {
+                double f = measureZeroCrossFreq(buf, off, win, kSr);
+                if (f > 50.0) minF = std::min(minF, f);
+            }
+            (void)targetStart;
+            return minF;
+        };
+        auto skipSec = [&](double sec) {
+            int rem = static_cast<int>(kSr * sec);
+            std::vector<float> l(4096), r(4096);
+            while (rem > 0) {
+                int chunk = std::min(rem, 4096);
+                s.renderBlock(l.data(), r.data(), chunk);
+                rem -= chunk;
+            }
+        };
+        skipSec(2.50);
+        const double fDead = sampleMinFreq(2.50);   // 2.50..2.58 s (< 2.662 s) -> ~440 Hz
+        skipSec(1.37);
+        const double fMid = sampleMinFreq(3.95);    // 3.95..4.03 s (~50% ramp) -> ~313 Hz
+        skipSec(1.37);
+        const double fFull = sampleMinFreq(5.40);   // 5.40..5.48 s (> 5.325 s) -> ~222 Hz
+        if (fDead < 430.0 || fDead > 450.0 || fMid < 290.0 || fMid > 340.0 || fFull < 218.0 || fFull > 228.0) {
+            std::cerr << "  FAIL: 2-stage LFO delay wrong (fDead=" << fDead
+                      << " fMid=" << fMid << " fFull=" << fFull << ")\n";
+            return false;
+        }
+    }
+
+    // TX802-003 (c): S&H triggers on 0x7FFF->0x8000 overflow (not wrap) with per-TG 8-bit LCG seeds
+    auto measureShSeq = [&](int tg) {
+        YM2604_OPS2 s;
+        setupCarrier(s, tg, 0);
+        send(s, 0x30, {0x16, 0x80}); // 16.90 Hz (cycle 59.16 ms, half-cycle wrap 29.58 ms)
+        send(s, 0x32, {0x26, 0x00});
+        send(s, 0x38, {255});
+        send(s, 0x39, {255});
+        send(s, 0x40, {5});          // S&H
+        send(s, 0x4C, {1});          // LKS=ON
+        send(s, 0x81, {static_cast<uint8_t>((tg * 2) << 2)});
+        const int n = static_cast<int>(kSr * 0.09);
+        std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+        s.renderBlock(l.data(), r.data(), n);
+        // Window 1: after initial Key-On crossing (t=4..24ms)
+        // Window 2: after half-cycle wrap (t=34..54ms) -> MUST equal Window 1!
+        // Window 3: after next 0x7FFF->0x8000 crossing (t=64..84ms) -> 2nd LCG byte!
+        return std::array<double, 3>{
+            measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020), kSr),
+            measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.034), static_cast<size_t>(kSr * 0.020), kSr),
+            measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.064), static_cast<size_t>(kSr * 0.020), kSr),
+        };
+    };
+    const auto sh0 = measureShSeq(0); // seed 0x01: 0x01 (+1 -> 440.0 Hz), then 0xB4 (-76 -> 293.6 Hz)
+    const auto sh1 = measureShSeq(1); // seed 0x03: 0x03 (+3 -> 444.8 Hz), then 0x1C (+28 -> 509.0 Hz)
+    if (std::abs(sh0[0] - 440.0) > 4.0 || std::abs(sh0[1] - sh0[0]) > 4.0 || std::abs(sh0[2] - 293.6) > 4.0 ||
+        std::abs(sh1[0] - 444.8) > 4.0 || std::abs(sh1[1] - sh1[0]) > 4.0 || std::abs(sh1[2] - 509.0) > 5.0) {
+        std::cerr << "  FAIL: S&H overflow/LCG mismatch TG0=[" << sh0[0] << "," << sh0[1] << "," << sh0[2]
+                  << "] TG1=[" << sh1[0] << "," << sh1[1] << "," << sh1[2] << "]\n";
+        return false;
+    }
+
+    std::cout << "  PASS (cmd $57 law, PMD/PMS ~23.6 st, LFD gating, 2-stage delay, LKS=$7FFF, S&H per-TG LCG)\n";
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (!testCpuIsa()) return 1;
+    if (!testDspRegressions()) return 1;
     if (argc > 1 && std::string(argv[1]) == "--cpu-only") return 0;
 
     std::string romPath = (argc > 1)
@@ -389,7 +619,7 @@ int main(int argc, char** argv) {
         sc(0x00); sd(63); sd(63); sd(63); sd(40);
         sc(0x04); sd(0); sd(0); sd(0); sd(63);
         sc(0x08); sd(0x23); sd(0x2C); sc(0x0B); sd(0x40);
-        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(0);
         sc(0x72); sd(0); sc(0x73); sd(0x6A); sd(0xA8); sc(0x74); sd(0x6A); sd(0xA8);
         sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
         sc(0x81); sd(0x41);
@@ -413,7 +643,7 @@ int main(int argc, char** argv) {
         sc(0x00); sd(63); sd(63); sd(63); sd(40);
         sc(0x04); sd(0); sd(0); sd(0); sd(63);
         sc(0x08); sd(0xFE); sd(0x9F); sc(0x0B); sd(0x40);
-        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(0);
         sc(0x72); sd(0); sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
         sc(0x81); sd(0x41);
         std::vector<float> rL(8192), rR(8192);
@@ -435,7 +665,7 @@ int main(int argc, char** argv) {
         sc(0x00); sd(63); sd(63); sd(63); sd(63);
         sc(0x04); sd(0); sd(0); sd(0); sd(63);
         sc(0x08); sd(0x00); sd(0x00); sc(0x0B); sd(0x40 | (7 << 3));
-        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(0);
         sc(0x4F); sd(0); sc(0x3A); sd(0); sd(0);
         sc(0x30); sd(0x16); sd(0x80); sc(0x32); sd(0x26); sd(0x00); sc(0x40); sd(3); sc(0x41); sd(255);
         sc(0x72); sd(0); sc(0x73); sd(0xA6); sd(0x20); sc(0x74); sd(0xA6); sd(0x20);
@@ -463,7 +693,7 @@ int main(int argc, char** argv) {
             sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
             sc(0x00); sd(63); sd(63); sd(63); sd(63); sc(0x04); sd(0); sd(0); sd(0); sd(63);
             sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
-            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(0);
             sc(0x4F); sd(0); sc(0x3A); sd(0); sd(0); sc(0x47); sd(80); sc(0x4D); sd(gliss);
             sc(0x72); sd(0); sc(0x74); sd(0x96); sd(0x20); sc(0x73); sd(0xA6); sd(0x20);
             sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
@@ -489,7 +719,7 @@ int main(int argc, char** argv) {
             sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
             sc(0x00); sd(63); sd(63); sd(63); sd(63); sc(0x04); sd(0); sd(0); sd(0); sd(63);
             sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
-            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(0);
             sc(0x72); sd(0); sc(0x74); sd(0x96); sd(0x20); sc(0x73); sd(0x96); sd(0x20);
             sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
             sc(0x81); sd(0x41);
@@ -518,7 +748,7 @@ int main(int argc, char** argv) {
         sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
         sc(0x00); sd(63); sd(63); sd(63); sd(52); sc(0x04); sd(0); sd(63); sd(63); sd(38);
         sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
-        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(255);
+        sc(0x1E); sd(0); sc(0x1F); sd(31 << 3); sc(0x57); sd(0); sd(0);
         sc(0x72); sd(0); sc(0x74); sd(0x96); sd(0x20); sc(0x73); sd(0x96); sd(0x20);
         sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x04);
         sc(0x81); sd(0x00); // key on voice 0 (R1..R3=63, L3=63 -> immediately settles at 4096)
@@ -535,6 +765,97 @@ int main(int argc, char** argv) {
             return 22;
         }
         std::cout << "  PASS (rising release L3=63->L4=38 prePk=" << prePk << " relPk=" << relPk << ")\n";
+    }
+
+    // [6c] Real XB536 IC10 $6C00 parity & OutVol=0/95/99/127 verification (when path passed as argv[2])
+    if (argc > 2) {
+        std::vector<uint8_t> xb536Bytes;
+        if (!readFileBytes(argv[2], xb536Bytes)) {
+            std::cerr << "  FAIL: Could not read XB536 IC10 ROM: " << argv[2] << "\n";
+            return 23;
+        }
+        TX802Board bBuiltIn, bReal;
+        bBuiltIn.loadProgramRom(romBytes);
+        bBuiltIn.powerOn(false);
+        bReal.loadProgramRom(romBytes);
+        if (!bReal.loadCompanionDataRom(xb536Bytes)) {
+            std::cerr << "  FAIL: loadCompanionDataRom rejected XB536 IC10\n";
+            return 24;
+        }
+        bReal.powerOn(false);
+        // Verify $6C00 bytes and <= 0.5 dB parity across vol=0..127
+        if (bReal.dataRom().readBank(0, 0x0C00 + 0) != 255 ||
+            bReal.dataRom().readBank(0, 0x0C00 + 95) != 20 ||
+            bReal.dataRom().readBank(0, 0x0C00 + 99) != 17 ||
+            bReal.dataRom().readBank(0, 0x0C00 + 127) != 0) {
+            std::cerr << "  FAIL: XB536 $6C00 unexpected bytes\n";
+            return 25;
+        }
+        for (int v = 0; v < 128; ++v) {
+            const int d = std::abs(int(bReal.dataRom().readBank(0, 0x0C00 + v)) - int(bBuiltIn.dataRom().readBank(0, 0x0C00 + v)));
+            if (d * (6.0206 / 32.0) > 0.5) {
+                std::cerr << "  FAIL: built-in vs XB536 $6C00[" << v << "] diff > 0.5 dB\n";
+                return 26;
+            }
+        }
+        auto playRms = [&](TX802Board& b) {
+            b.sendMidiNoteOn(0, 60, 110);
+            b.sendMidiNoteOn(0, 64, 105);
+            b.sendMidiNoteOn(0, 67, 105);
+            std::vector<float> l(static_cast<size_t>(SR * 0.4)), r(static_cast<size_t>(SR * 0.4));
+            for (size_t pos = 0; pos < l.size(); pos += BLOCK) {
+                int n = static_cast<int>(std::min<size_t>(BLOCK, l.size() - pos));
+                b.processAudio(l.data() + pos, r.data() + pos, n, SR);
+            }
+            double sq = 0.0;
+            for (size_t i = 0; i < l.size(); ++i) sq += l[i] * l[i] + r[i] * r[i];
+            return std::sqrt(sq / (2.0 * l.size()));
+        };
+        // Compare RMS on the exact same voices (copy only real XB536 $6C00 into built-in image)
+        // since full XB536 also replaces factory preset Banks $12/$13.
+        std::vector<uint8_t> realTableOnly(bBuiltIn.dataRom().raw().begin(), bBuiltIn.dataRom().raw().end());
+        std::copy_n(xb536Bytes.begin() + 0x0C00, 128, realTableOnly.begin() + 0x0C00);
+        TX802Board bRealTable;
+        bRealTable.loadProgramRom(romBytes);
+        bRealTable.loadCompanionDataRom(realTableOnly);
+        bRealTable.powerOn(false);
+        const double rmsBuiltIn = playRms(bBuiltIn);
+        const double rmsRealTable = playRms(bRealTable);
+        const double rmsReal = playRms(bReal);
+        const double diffDb = 20.0 * std::log10(std::max(1e-9, rmsRealTable) / std::max(1e-9, rmsBuiltIn));
+        if (rmsReal < 0.05 || std::abs(diffDb) > 0.5) {
+            std::cerr << "  FAIL: XB536 $6C00 vs built-in RMS mismatch (realFull=" << rmsReal
+                      << " realTable=" << rmsRealTable << " builtIn=" << rmsBuiltIn << " diffDb=" << diffDb << ")\n";
+            return 27;
+        }
+        // Check OutVol=0 silent, OutVol=99 loud, OutVol=127 unity using real XB536 table bytes
+        auto testOutVol = [&](int vol) {
+            YM2604_OPS2 s;
+            s.setHostSampleRate(SR);
+            s.setMixLatch1(0xFE); s.setMixLatch2(0xFE);
+            auto sc = [&](uint8_t c) { s.receiveSubCpuByte(false, c); };
+            auto sd = [&](uint8_t d) { s.receiveSubCpuByte(true, d); };
+            sc(0x5F); sd(0); sc(0x0F); sd(0x40); sc(0x0E); sd(5);
+            sc(0x00); sd(63); sd(63); sd(63); sd(63); sc(0x04); sd(0); sd(0); sd(0); sd(63);
+            sc(0x08); sd(0); sd(0); sc(0x0B); sd(0x40);
+            sc(0x1E); sd(0); sc(0x1F); sd(31 << 3);
+            sc(0x57); sd(1); sd(bReal.dataRom().readBank(0, 0x0C00 + vol));
+            sc(0x72); sd(0); sc(0x73); sd(0xA3); sd(0x2C); sc(0x74); sd(0xA3); sd(0x2C);
+            sc(0x75); sd(255); sd(255); sd(255); sd(255); sd(255); sd(0x0F);
+            sc(0x81); sd(0x00);
+            std::vector<float> l(2048), r(2048);
+            s.renderBlock(l.data(), r.data(), 2048);
+            float pk = 0.0f;
+            for (int i = 512; i < 2048; ++i) pk = std::max(pk, std::abs(l[size_t(i)]));
+            return pk;
+        };
+        const float pkV0 = testOutVol(0), pkV99 = testOutVol(99), pkV127 = testOutVol(127);
+        if (!(pkV0 == 0.0f && pkV99 > pkV127 * 0.65f && pkV127 > 0.1f)) {
+            std::cerr << "  FAIL: XB536 OutVol scaling wrong (v0=" << pkV0 << " v99=" << pkV99 << " v127=" << pkV127 << ")\n";
+            return 28;
+        }
+        std::cout << "  PASS (Real XB536 IC10 RMS=" << rmsReal << " builtIn=" << rmsBuiltIn
+                  << " diff=" << diffDb << " dB; OutVol 0=" << pkV0 << " 99=" << pkV99 << " 127=" << pkV127 << ")\n";
     }
 
     std::cout << "\nALL 6 HARDWARE VERIFICATION SUITES PASSED!\n";

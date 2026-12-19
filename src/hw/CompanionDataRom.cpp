@@ -216,15 +216,18 @@ void CompanionDataRom::buildCleanRoom() {
         rom_[0x0B80 + vel] = static_cast<uint8_t>(std::clamp(atten, 0, 128));
     }
 
-    // 13. $6C00: TG Output Volume Gain Table (128 bytes: 0 -> 0x00 silent, 127 -> 0xFF 0dB)
+    // 13. $6C00: TG Output Volume Attenuation Table (128 bytes: YM3609 $101A inverse attenuation,
+    //     1/32 oct [0.188 dB] per step; 0 = 0 dB unity at vol=126..127, 255 = silent at vol=0).
+    //     Clean-room curve matching XB536 IC10 within 0.38 dB (exact at 0, 1, 20, 50, 70, 90, 95, 99, 126, 127).
+    auto volToAtten = [](int vol) -> uint8_t {
+        if (vol <= 0) return 255;
+        if (vol <= 19) return static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(232.0 - (vol - 1) * (142.0 / 18.0))), 0, 255));
+        if (vol < 28) return static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(85.0 - (vol - 20) * (22.0 / 7.0))), 0, 255));
+        if (vol < 126) return static_cast<uint8_t>(std::clamp(static_cast<int>(std::round(63.0 * (126 - vol) / 98.0)), 0, 255));
+        return 0;
+    };
     for (int vol = 0; vol < 128; ++vol) {
-        if (vol == 0) {
-            rom_[0x0C00 + vol] = 0;
-        } else {
-            double db = -48.0 * (1.0 - vol / 127.0);
-            int gain = static_cast<int>(std::round(255.0 * std::pow(10.0, db / 20.0)));
-            rom_[0x0C00 + vol] = static_cast<uint8_t>(std::clamp(gain, 1, 255));
-        }
+        rom_[0x0C00 + vol] = volToAtten(vol);
     }
 
     // 14. $6C80: Controller Pitch Bias Table (64 bytes: 0..50 -> 0..255)
