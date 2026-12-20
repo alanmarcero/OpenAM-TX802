@@ -1089,6 +1089,7 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
         cb.onDuplicateUserBank = [this](const juce::String& id) { processor_.duplicateUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
         cb.onDeleteUserBank = [this](const juce::String& id) { processor_.deleteUserPatchBank(id); if (patchBrowser_) patchBrowser_->reload(); };
         cb.onLoadCartridge = [this](const juce::String&) { openFileChooser(); };
+        cb.onRescan = [this] { processor_.rebuildPatchBanks(); };
         cb.onClose = [this] { setOverlayMode(0); };
 
         patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(processor_.patchManager(), std::move(cb));

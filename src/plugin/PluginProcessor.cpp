@@ -1312,38 +1312,47 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
         banks.push_back(std::move(b));
     }
 
-    // User Bank files (*.oamtx) — default + custom sub-folders
-    auto scanUserBank = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder) {
+    // User Bank files (*.oamtx, *.syx, and *.zip archives) — root + custom sub-folders + external sources
+    auto scanUserBank = [&](const juce::String& bankId, const juce::String& bankName, const juce::File& folder,
+                            bool readOnly = false, bool recursive = true) {
         suite::BankRecord b;
         b.id = bankId;
         b.name = bankName;
         b.kind = suite::BankKind::User;
-        b.readOnly = false;
+        b.readOnly = readOnly;
+        b.originalIndex = static_cast<int>(banks.size());
         b.folderPath = folder;
-        if (folder.isDirectory()) {
-            int idx = 0;
-            for (const auto& f : folder.findChildFiles(juce::File::findFiles, false, "*.oamtx")) {
-                suite::PatchRecord rec;
-                rec.uri = "file://" + f.getFullPathName();
-                rec.bankId = b.id;
-                rec.slotIndex = idx++;
-                rec.name = f.getFileNameWithoutExtension();
-                rec.stdCategory = inferCategory(rec.name);
-                rec.readOnly = false;
-                rec.sourceFile = f;
-                rec.contentHash = suite::fnv1a64(rec.name.toRawUTF8(), static_cast<size_t>(rec.name.getNumBytesAsUTF8()));
-                b.patches.push_back(std::move(rec));
-            }
+        const auto files = suite::PatchBankManager::collectPatchFiles(
+            folder, ".oamtx;.syx", patchManager_.zipCacheDirectory(), recursive);
+        int idx = 0;
+        for (const auto& f : files) {
+            suite::PatchRecord rec;
+            rec.uri = "file://" + f.getFullPathName();
+            rec.bankId = b.id;
+            rec.slotIndex = idx++;
+            rec.name = f.getFileNameWithoutExtension();
+            rec.stdCategory = inferCategory(rec.name);
+            rec.readOnly = readOnly;
+            rec.sourceFile = f;
+            rec.contentHash = suite::fnv1a64(rec.name.toRawUTF8(), static_cast<size_t>(rec.name.getNumBytesAsUTF8()));
+            b.patches.push_back(std::move(rec));
         }
         banks.push_back(std::move(b));
     };
 
     const auto rootDir = userBanksDir();
-    scanUserBank("tx802_user", "User Patches", rootDir);
+    scanUserBank("tx802_user", "User Patches", rootDir, false, false);
     if (rootDir.isDirectory()) {
         for (const auto& sub : rootDir.findChildFiles(juce::File::findDirectories, false)) {
-            scanUserBank("tx802_user_" + sub.getFileName(), sub.getFileName(), sub);
+            if (sub.isSymbolicLink()) continue;
+            scanUserBank("tx802_user_" + sub.getFileName(), sub.getFileName(), sub, false, true);
         }
+    }
+    for (const auto& src : patchManager_.externalSources()) {
+        if (!src.enabled) continue;
+        const juce::File target(src.path);
+        if (!target.exists()) continue;
+        scanUserBank("ext_" + src.id, target.getFileNameWithoutExtension(), target, true, true);
     }
 
     patchManager_.setBanks(std::move(banks));
@@ -1380,6 +1389,19 @@ bool OpenAMTX802Processor::loadPatchRecord(const suite::PatchRecord& rec) {
         return ok;
     }
     if (rec.sourceFile.existsAsFile()) {
+        if (rec.sourceFile.hasFileExtension(".syx")) {
+            const auto uri = rec.uri;
+            const auto name = rec.name;
+            juce::String msg;
+            const bool ok = loadFileFromDisk(rec.sourceFile, msg);
+            if (ok) {
+                activePatchName_ = name;
+                activePatchUri_ = uri;
+                patchDirty_.store(false, std::memory_order_relaxed);
+                patchManager_.recordRecent(uri);
+            }
+            return ok;
+        }
         juce::MemoryBlock mb;
         if (rec.sourceFile.loadFileAsData(mb) && mb.getSize() > 0) {
             applyPatchStateBlock(mb, true);
