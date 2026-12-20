@@ -33,6 +33,7 @@ public:
     void reset() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -302,6 +303,8 @@ private:
     int auxDelayPos_ = 0;
     bool auxDelayActive_ = false;
     std::vector<float> monoScratchR_;
+    juce::MidiBuffer deferredMidi_;
+    bool bypassReleased_ = false;
 
     // DAW playhead MIDI clock bridge (24 PPQN)
     bool lastHostPlaying_ = false;
