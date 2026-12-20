@@ -198,6 +198,10 @@ private:
     bool authenticDac16_ = true;
     float stereoWidth_ = 1.0f;
     float masterGain_ = 1.0f;
+    float masterGainCur_ = -1.0f;
+    float masterGainTarget_ = 1.0f;
+    float masterGainStep_ = 0.0f;
+    int masterGainLeft_ = 0;
     float vintageDrift_ = 0.0f;
     std::array<float, NUM_TGS> tgVolumeTrim_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 

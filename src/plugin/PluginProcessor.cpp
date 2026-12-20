@@ -350,6 +350,7 @@ void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
     currentSampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
     const int allocSize = std::max(4096, samplesPerBlock);
     monoScratchR_.assign(static_cast<size_t>(allocSize), 0.0f);
+    deferredMidi_.ensureSize(4096);
 
     const auto limMode = suite::SafetyLimiter::effectiveMode(extSettings_.rt.limiterMode, extSettings_.rt.zeroLatencyMode);
     postFx_.prepare(currentSampleRate_);
@@ -520,15 +521,41 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
     }
 }
 
+void OpenAMTX802Processor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
+    buffer.clear();
+    if (bypassReleased_)
+        return;
+    std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    if (!lock.owns_lock())
+        return;
+    deferredMidi_.clear();
+    for (uint8_t ch = 0; ch < 16; ++ch) {
+        const uint8_t susOff[3] = { static_cast<uint8_t>(0xB0u | ch), 64u, 0u };
+        const uint8_t allOff[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
+        board_.sendMidiBytes(susOff, 3);
+        board_.sendMidiBytes(allOff, 3);
+    }
+    board_.synth().panicAllVoices();
+    activeMidiNotes_.fill(false);
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
+    bypassReleased_ = true;
+}
+
 void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages) {
     juce::ScopedNoDenormals noDenormals;
+    bypassReleased_ = false;
     const auto t0 = std::chrono::steady_clock::now();
 
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
     const int totalBufCh = buffer.getNumChannels();
-    if (totalBufCh < 1 || numSamples <= 0)
+    if (totalBufCh < 1 || numSamples <= 0) {
+        for (const auto meta : midiMessages)
+            deferredMidi_.addEvent(meta.data, meta.numBytes, 0);
+        midiMessages.clear();
         return;
+    }
 
     const int mainCh = std::min(totalBufCh, std::max(1, getChannelCountOfBus(false, 0)));
     float* outL = buffer.getWritePointer(0);
@@ -544,8 +571,15 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     // Non-blocking try_lock on audio thread (zero priority inversion / dropouts)
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
     if (!lock.owns_lock()) {
+        for (const auto meta : midiMessages)
+            deferredMidi_.addEvent(meta.data, meta.numBytes, 0);
         midiMessages.clear();
         return;
+    }
+    if (!deferredMidi_.isEmpty()) {
+        deferredMidi_.addEvents(midiMessages, 0, -1, 0);
+        midiMessages.swapWith(deferredMidi_);
+        deferredMidi_.clear();
     }
 
     drainUiCommandsLocked();

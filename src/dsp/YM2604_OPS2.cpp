@@ -106,6 +106,8 @@ void YM2604_OPS2::reset() {
     std::memset(tgHist_, 0, sizeof(tgHist_));
     dcPrevInL_ = dcPrevOutL_ = 0.0f;
     dcPrevInR_ = dcPrevOutR_ = 0.0f;
+    masterGainCur_ = -1.0f;
+    masterGainLeft_ = 0;
     recon1_.reset();
     recon2_.reset();
     updateReconFilterCoeffs();
@@ -1040,11 +1042,24 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         }
     }
 
+    // Smooth masterGain over 5 ms (245 samples at native 49,096.354 Hz) to avoid block-rate zipper steps.
+    constexpr int kMasterRampLen = 245;
+    if (masterGainCur_ < 0.0f) {
+        masterGainCur_ = masterGainTarget_ = masterGain_;
+        masterGainLeft_ = 0;
+    } else if (std::fabs(masterGain_ - masterGainTarget_) > 0.0f) {
+        masterGainTarget_ = masterGain_;
+        masterGainStep_ = (masterGainTarget_ - masterGainCur_) / static_cast<float>(kMasterRampLen);
+        masterGainLeft_ = kMasterRampLen;
+    }
+    if (masterGainLeft_ > 0)
+        masterGainCur_ = (--masterGainLeft_ > 0) ? (masterGainCur_ + masterGainStep_) : masterGainTarget_;
+
     // Apply stereo width & gentle analog output stage soft saturation
     double mid = 0.5 * (mixI + mixII);
     double side = 0.5 * (mixI - mixII) * static_cast<double>(stereoWidth_);
-    double l = (mid + side) * static_cast<double>(masterGain_) * 1.15;
-    double r = (mid - side) * static_cast<double>(masterGain_) * 1.15;
+    double l = (mid + side) * static_cast<double>(masterGainCur_) * 1.15;
+    double r = (mid - side) * static_cast<double>(masterGainCur_) * 1.15;
 
     // Gentle analog op-amp headroom protection (transparent up to ~0.92, C^1 soft knee above: 0.08 * 12.5 = 1.0)
     auto softClip = [](double x) -> float {
