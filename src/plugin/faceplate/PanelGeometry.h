@@ -41,11 +41,11 @@ enum class SilkId {
 constexpr uint32_t kSilkWhite = 0xFFE6E6E2u;
 constexpr uint32_t kSilkRed = 0xFFC4161Cu;
 constexpr uint32_t kLegend = 0xFFF2F2F0u;
-constexpr uint32_t kLcdCenter = 0xFFC9D15Au;
-constexpr uint32_t kLcdEdge = 0xFFB7C24Eu;
-constexpr uint32_t kLcdGlyph = 0xFF12160Cu;
-constexpr uint32_t kLcdUnlit = 0xFF2A2E1Cu;
-constexpr uint32_t kLcdHint = 0xFF9A9678u;
+constexpr uint32_t kLcdCenter = 0xFFB7D24Au;
+constexpr uint32_t kLcdEdge = 0xFF7FA338u;
+constexpr uint32_t kLcdGlyph = 0xFF1C2412u;
+constexpr uint32_t kLcdUnlit = 0xFF2A2E22u;
+constexpr uint32_t kLcdHint = 0xFFC8C4B8u;
 constexpr uint32_t kLedOn = 0xFFE23A2Eu;
 constexpr uint32_t kLedOff = 0xFF3A1210u;
 
@@ -88,10 +88,10 @@ struct LightRig {
 
 struct BloomParams {
     static constexpr int kIterations = 4;
-    static constexpr int kKawaseOffset[4] = { 1, 2, 5, 12 };
+    static constexpr int kKawaseOffset[4] = { 1, 2, 4, 8 };
     static constexpr float kThreshold = 0.25f;
-    static constexpr float kLcdGain = 0.72f;
-    static constexpr float kLedGain = 0.90f;
+    static constexpr float kLcdGain = 0.42f;
+    static constexpr float kLedGain = 0.28f;
     static constexpr int kMaxWidthPx = 960;
 };
 

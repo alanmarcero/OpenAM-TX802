@@ -24,11 +24,12 @@ bool isTgKey(PanelKey key) {
         && v <= static_cast<uint8_t>(PanelKey::TG8);
 }
 
-void drawSilkLine(juce::Graphics& g, SilkId id, juce::Colour colour, float size, bool bold, float kern) {
+void drawSilkLine(juce::Graphics& g, SilkId id, juce::Colour colour, float size, bool bold, float kern, float xScale = 1.0f) {
     const auto text = silkText(id);
     if (text.isEmpty()) return;
     auto font = faceFont("Helvetica Neue", size, bold ? juce::Font::bold : juce::Font::plain);
     font.setExtraKerningFactor(kern);
+    font.setHorizontalScale(xScale);
     g.setColour(colour);
     g.setFont(font);
     g.drawFittedText(text, silkPx(id), juce::Justification::centred, 1, 0.82f);
@@ -37,8 +38,8 @@ void drawSilkLine(juce::Graphics& g, SilkId id, juce::Colour colour, float size,
 void drawPanelSilk(juce::Graphics& g) {
     const auto white = juce::Colour(kSilkWhite);
     const auto red = juce::Colour(kSilkRed);
-    drawSilkLine(g, SilkId::Yamaha, white, 13.0f, false, 0.26f);
-    drawSilkLine(g, SilkId::Model, red, 27.0f, true, 0.01f);
+    drawSilkLine(g, SilkId::Yamaha, white, 13.0f, false, 0.06f);
+    drawSilkLine(g, SilkId::Model, red, 27.0f, true, 0.01f, 1.15f);
     drawSilkLine(g, SilkId::Subtitle, white, 10.0f, false, 0.08f);
     drawSilkLine(g, SilkId::PowerLabel, white, 9.0f, false, 0.14f);
     drawSilkLine(g, SilkId::PhonesLabel, white, 9.0f, false, 0.12f);
@@ -163,8 +164,8 @@ void fillDot(juce::Graphics& g, float dx, float dy, float dotW, float dotH, juce
 void drawLcdField(juce::Graphics& g, const FaceplateView& view) {
     const auto glass = silkPx(SilkId::LcdGlass).toFloat();
     if (view.romLoaded && view.displayOn) {
-        juce::ColourGradient field(juce::Colour(kLcdCenter), glass.getX(), glass.getY(),
-                                   juce::Colour(kLcdEdge), glass.getX(), glass.getBottom(), false);
+        juce::ColourGradient field(juce::Colour(kLcdCenter), glass.getCentreX(), glass.getCentreY(),
+                                   juce::Colour(kLcdEdge), glass.getX(), glass.getY(), true);
         g.setGradientFill(field);
         g.fillRect(glass);
         return;
@@ -228,8 +229,8 @@ void drawSharpLeds(juce::Graphics& g, const FaceplateView& view) {
         if (view.tgLedOn[static_cast<size_t>(i)]) {
             g.setColour(juce::Colour(kLedOn));
             g.fillRect(led);
-            g.setColour(juce::Colour(0xFFFF7A72));
-            g.fillRect(led.getX() + 1.0f, led.getY(), std::max(1.0f, led.getWidth() - 2.0f), 1.0f);
+            g.setColour(juce::Colour(0xFFFFE8E4));
+            g.fillRect(led.getX(), led.getY(), led.getWidth(), 1.0f);
         } else {
             g.setColour(juce::Colour(kLedOff));
             g.fillRoundedRectangle(led, 1.5f);
@@ -241,10 +242,10 @@ void drawSharpLeds(juce::Graphics& g, const FaceplateView& view) {
 
 void drawGlassSpecular(juce::Graphics& g) {
     const auto glass = silkPx(SilkId::LcdGlass).toFloat();
-    g.setColour(juce::Colours::white.withAlpha(0.32f));
-    g.fillRect(glass.getX(), glass.getY(), glass.getWidth(), 1.15f);
-    g.setColour(juce::Colours::black.withAlpha(0.20f));
-    g.fillRect(glass.getX(), glass.getBottom() - 1.05f, glass.getWidth(), 1.05f);
+    g.setColour(juce::Colours::white.withAlpha(0.10f));
+    g.fillRect(glass.getX(), glass.getY(), glass.getWidth(), glass.getHeight() * 0.40f);
+    g.setColour(juce::Colours::white.withAlpha(0.18f));
+    g.fillRect(glass.getX(), glass.getY(), glass.getWidth(), 1.0f);
 }
 
 void withLayout(juce::Graphics& g, int w, int h) {
@@ -270,6 +271,7 @@ void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, C
         withLayout(g, w, h);
         drawKeys(g, view);
         drawPowerCap(g);
+        drawLcdField(g, view);
     }
 
     auto emissive = BloomPass::makeEmissive(view, w, h);
@@ -279,10 +281,8 @@ void FaceplateFrame::composite(juce::Image& target, const FaceplateView& view, C
     {
         juce::Graphics g(target);
         withLayout(g, w, h);
-        drawLcdField(g, view);
         drawLcdGlyphs(g, view);
-        if (view.romLoaded && view.displayOn)
-            drawGlassSpecular(g);
+        drawGlassSpecular(g);
         drawSharpLeds(g, view);
         drawKeyLegendsAll(g, view);
         drawPanelSilk(g);

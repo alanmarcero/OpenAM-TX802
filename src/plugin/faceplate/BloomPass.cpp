@@ -201,13 +201,13 @@ juce::Image BloomPass::makeEmissive(const FaceplateView& view, int targetW, int 
     };
     if (lcd) {
         g.setColour(emit(juce::Colour(kLcdCenter), BloomParams::kLcdGain));
-        g.fillRect(scaled(silkPx(SilkId::LcdGlass)));
+        g.fillRect(scaled(silkPx(SilkId::LcdGlass)).toNearestInt());
     }
     if (anyLed) {
         g.setColour(emit(juce::Colour(kLedOn), BloomParams::kLedGain));
         for (int i = 0; i < 8; ++i)
             if (view.tgLedOn[static_cast<size_t>(i)])
-                g.fillRect(scaled(tgLedPx(i)));
+                g.fillRect(scaled(tgLedPx(i)).toNearestInt());
     }
     return img;
 }
@@ -232,12 +232,12 @@ void BloomPass::kawaseCpu(juce::Image& image) {
             }
         }
     }
+
     float* src = bufA.data();
     float* dst = bufB.data();
     for (int pass = 0; pass < BloomParams::kIterations; ++pass) {
         const int offset = BloomParams::kKawaseOffset[pass];
-        // Average the five taps. The last pass keeps a slightly higher center
-        // weight so one lamp still has a peak after the halo has spread.
+        // The last pass keeps a higher center weight so a single texel stays the peak.
         const float centerW = pass == BloomParams::kIterations - 1 ? 1.4f : 1.0f;
         const float div = centerW + 4.0f;
         const int taps[4][2] = { { -offset, -offset }, { offset, -offset }, { -offset, offset }, { offset, offset } };
@@ -263,13 +263,14 @@ void BloomPass::kawaseCpu(juce::Image& image) {
         }
         std::swap(src, dst);
     }
+
     juce::Image::BitmapData out(image, juce::Image::BitmapData::writeOnly);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            const float* p = src + (static_cast<size_t>(y * w + x) * 4);
+            const float* s = src + (static_cast<size_t>(y * w + x) * 4);
             auto* o = out.getLinePointer(y) + static_cast<size_t>(x) * static_cast<size_t>(out.pixelStride);
             for (int c = 0; c < 3; ++c) {
-                const int q = std::clamp(static_cast<int>(std::lround(p[c])), 0, 255);
+                const int q = std::clamp(static_cast<int>(std::lround(s[c])), 0, 255);
                 o[c] = static_cast<juce::uint8>(q);
             }
             o[3] = 255;
@@ -286,25 +287,31 @@ void BloomPass::addInto(juce::Image& target, const juce::Image& blurredLowRes) {
     if (tw < 1 || th < 1 || sw < 1 || sh < 1) return;
     juce::Image::BitmapData dst(target, juce::Image::BitmapData::readWrite);
     juce::Image::BitmapData src(blurredLowRes, juce::Image::BitmapData::readOnly);
-    // One low-res texel past the 960-wide halo is still brighter than the ear.
-    // Taking the brighter neighbor keeps that fringe without lifting the LCD field.
-    auto at = [&](int x, int y, int c) {
-        const auto* p = src.getLinePointer(y) + static_cast<size_t>(x) * static_cast<size_t>(src.pixelStride);
-        return static_cast<int>(p[c]);
+    auto sample = [&](float fx, float fy, int c) {
+        fx = std::clamp(fx, 0.0f, static_cast<float>(sw - 1));
+        fy = std::clamp(fy, 0.0f, static_cast<float>(sh - 1));
+        const int x0 = static_cast<int>(std::floor(fx));
+        const int y0 = static_cast<int>(std::floor(fy));
+        const int x1 = std::min(sw - 1, x0 + 1);
+        const int y1 = std::min(sh - 1, y0 + 1);
+        const float tx = fx - static_cast<float>(x0);
+        const float ty = fy - static_cast<float>(y0);
+        auto ch = [&](int px, int py) {
+            const auto* p = src.getLinePointer(py) + static_cast<size_t>(px) * static_cast<size_t>(src.pixelStride);
+            return static_cast<float>(p[c]);
+        };
+        const float v = (ch(x0, y0) * (1.0f - tx) + ch(x1, y0) * tx) * (1.0f - ty)
+                      + (ch(x0, y1) * (1.0f - tx) + ch(x1, y1) * tx) * ty;
+        return std::clamp(static_cast<int>(std::lround(v)), 0, 255);
     };
     for (int y = 0; y < th; ++y) {
-        const int sy = std::min(sh - 1, y * sh / th);
-        const int sy1 = std::min(sh - 1, sy + 1);
+        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(sh) / static_cast<float>(th) - 0.5f;
         auto* dstRow = dst.getLinePointer(y);
         for (int x = 0; x < tw; ++x) {
-            const int sx = std::min(sw - 1, x * sw / tw);
-            const int sx1 = std::min(sw - 1, sx + 1);
+            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(sw) / static_cast<float>(tw) - 0.5f;
             auto* d = dstRow + static_cast<size_t>(x) * static_cast<size_t>(dst.pixelStride);
-            for (int c = 0; c < 3; ++c) {
-                const int s = std::max(std::max(at(sx, sy, c), at(sx1, sy, c)),
-                                        std::max(at(sx, sy1, c), at(sx1, sy1, c)));
-                d[c] = satAdd(d[c], s);
-            }
+            for (int c = 0; c < 3; ++c)
+                d[c] = satAdd(d[c], sample(fx, fy, c));
             d[3] = 255;
         }
     }
