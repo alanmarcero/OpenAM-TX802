@@ -267,6 +267,11 @@ private:
     suite::PostFxRack postFx_;
     suite::SafetyLimiter limiter_;
 
+    const MidiCcMapping::Entry* ccMasterGain_ = nullptr;
+    const MidiCcMapping::Entry* ccStereoWidth_ = nullptr;
+    const MidiCcMapping::Entry* ccAuthenticDac_ = nullptr;
+    std::array<const MidiCcMapping::Entry*, 8> ccTgVol_{};
+
     mutable std::mutex boardMutex_;
     TX802Board board_;
     suite::SpscRing<UiCmd, 256> uiCmdFifo_;
@@ -276,6 +281,8 @@ private:
     suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
 
     std::array<std::atomic<bool>, 32> latchedKeys_{};
+    std::array<int, 32> keyHoldSamples_{};
+    std::array<bool, 32> keyPendingUp_{};
     juce::String loadedRomPath_;
     juce::String loadedRomName_;
     std::array<char, 64> loadedRomNameBuf_{};

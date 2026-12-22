@@ -90,6 +90,9 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     dacToggle_.addMouseListener(this, false);
     addAndMakeVisible(dacToggle_);
 
+    masterGainKnob_.displayValueGetter = [this]() -> double {
+        return static_cast<double>(processor_.midiCc().valueFor("masterGain"));
+    };
     masterGainKnob_.onRightClick = [this] { processor_.midiCc().showMenu("masterGain", masterGainKnob_); };
     masterGainKnob_.onHoverChanged = [this](bool h) {
         if (h) owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)");
@@ -98,6 +101,9 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     masterGainKnob_.onDragEnd = [this] { processor_.pushUndoSnapshot(); };
     addAndMakeVisible(masterGainKnob_);
 
+    stereoWidthKnob_.displayValueGetter = [this]() -> double {
+        return static_cast<double>(processor_.midiCc().valueFor("stereoWidth"));
+    };
     stereoWidthKnob_.onRightClick = [this] { processor_.midiCc().showMenu("stereoWidth", stereoWidthKnob_); };
     stereoWidthKnob_.onHoverChanged = [this](bool h) {
         if (h) owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)");

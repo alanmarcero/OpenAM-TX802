@@ -181,6 +181,7 @@ void PrecisionKnob::mouseDown(const juce::MouseEvent& e) {
         if (onRightClick) onRightClick();
         return;
     }
+    if (e.mods.isMiddleButtonDown()) return;
     juce::Slider::mouseDown(e);
 }
 
@@ -205,7 +206,9 @@ void PrecisionKnob::paint(juce::Graphics& g) {
     float outerR = side * 0.45f;
     float arcR = outerR - 3.0f;
 
-    float norm = static_cast<float>((getValue() - getMinimum()) / std::max(1e-6, getMaximum() - getMinimum()));
+    const double shownVal = displayValueGetter ? displayValueGetter() : getValue();
+    float norm = static_cast<float>((shownVal - getMinimum()) / std::max(1e-6, getMaximum() - getMinimum()));
+    norm = std::clamp(norm, 0.0f, 1.0f);
     float startAng = juce::MathConstants<float>::pi * 1.25f;
     float endAng   = juce::MathConstants<float>::pi * 2.75f;
     float curAng   = startAng + norm * (endAng - startAng);
@@ -260,7 +263,7 @@ void PrecisionKnob::paint(juce::Graphics& g) {
     g.setColour(juce::Colour(faceplate::kSilkWhite));
     g.setFont(juce::FontOptions(8.6f, juce::Font::bold));
     juce::String txt = isMouseOverOrDragging()
-        ? (juce::String(static_cast<int>(std::round(getValue() * 100.0))) + suffix_)
+        ? (juce::String(static_cast<int>(std::round(shownVal * 100.0))) + suffix_)
         : title_;
     g.drawText(txt, labelArea, juce::Justification::centred, false);
 }
@@ -311,12 +314,19 @@ HardwareKeyButton::HardwareKeyButton(PanelKey key, const juce::String& label, co
     setTitle(subLabel.isNotEmpty() ? (label + " " + subLabel) : label);
 }
 
+HardwareKeyButton::~HardwareKeyButton() {
+    if (pressed_) {
+        pressed_ = false;
+        if (onPressChanged) onPressChanged(key_, false);
+    }
+}
+
 void HardwareKeyButton::setLatched(bool l) {
-    if (latched_ != l) { latched_ = l; repaint(); }
+    latched_ = l;
 }
 
 void HardwareKeyButton::setActiveGlow(bool g) {
-    if (activeGlow_ != g) { activeGlow_ = g; repaint(); }
+    activeGlow_ = g;
 }
 
 void HardwareKeyButton::setTgTelemetry(int tgIndex, const OpenAMTX802Processor::TgInfo& info, bool toMixI, bool toMixII) {
@@ -325,7 +335,6 @@ void HardwareKeyButton::setTgTelemetry(int tgIndex, const OpenAMTX802Processor::
     tgInfo_ = info;
     toMixI_ = toMixI;
     toMixII_ = toMixII;
-    repaint();
 }
 
 void HardwareKeyButton::mouseDown(const juce::MouseEvent& e) {
@@ -334,8 +343,8 @@ void HardwareKeyButton::mouseDown(const juce::MouseEvent& e) {
         if (auto* p = getParentComponent()) p->repaint();
         return;
     }
+    if (e.mods.isMiddleButtonDown()) return;
     pressed_ = true;
-    repaint();
     if (auto* p = getParentComponent()) p->repaint();
     if (onPressChanged) onPressChanged(key_, true);
 }
@@ -344,7 +353,6 @@ void HardwareKeyButton::mouseUp(const juce::MouseEvent& e) {
     if (e.mods.isRightButtonDown()) return;
     if (pressed_) {
         pressed_ = false;
-        repaint();
         if (auto* p = getParentComponent()) p->repaint();
         if (onPressChanged) onPressChanged(key_, false);
     }
@@ -361,6 +369,7 @@ public:
         : processor_(proc), owner_(owner)
     {
         setWantsKeyboardFocus(false);
+        setOpaque(true);
 
         lcd_.onWheelStep = [this](int delta) {
             processor_.pressPanelKey(delta > 0 ? PanelKey::YesInc : PanelKey::NoDec, 45);
@@ -434,17 +443,28 @@ public:
     }
 
     void setKeyboardVisible(bool) {}
+    void setScrollWheelEnabled(bool en) { lcd_.setScrollWheelEnabled(en); }
 
     void setDragHover(bool h) {
+        if (dragHover_ == h)
+            return;
         dragHover_ = h;
         view_.dragHover = h;
+        frameDirty_ = true;
         repaint();
     }
 
     void setBlinkPhase(bool hi) {
+        if (blinkHigh_ == hi)
+            return;
         blinkHigh_ = hi;
         lcd_.setBlinkPhase(hi);
-        view_.blinkHigh = hi;
+        const bool visibleBlink = view_.romLoaded && view_.displayOn && view_.lcd.blinkOn;
+        view_.blinkHigh = visibleBlink && hi;
+        if (visibleBlink) {
+            frameDirty_ = true;
+            repaint();
+        }
     }
 
     void updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& snap, const juce::String& statusBanner) {
@@ -465,25 +485,31 @@ public:
             btn->setActiveGlow(snap_.romLoaded && snap_.selectedTg == t);
         }
 
-        view_.romLoaded = snap_.romLoaded;
-        view_.displayOn = snap_.lcd.displayOn;
-        view_.blinkHigh = blinkHigh_;
-        view_.dragHover = dragHover_;
-        view_.cartInserted = snap_.cartridgeLoaded;
-        view_.lcd = snap_.lcd;
+        faceplate::FaceplateView next{};
+        next.romLoaded = snap_.romLoaded;
+        next.displayOn = snap_.lcd.displayOn;
+        next.blinkHigh = (snap_.romLoaded && snap_.lcd.displayOn && snap_.lcd.blinkOn) && blinkHigh_;
+        next.dragHover = dragHover_;
+        next.cartInserted = snap_.cartridgeLoaded;
+        next.lcd = snap_.lcd;
         for (int i = 0; i < 8; ++i)
-            view_.tgLedOn[static_cast<size_t>(i)] = snap_.tgs[static_cast<size_t>(i)].led
+            next.tgLedOn[static_cast<size_t>(i)] = snap_.tgs[static_cast<size_t>(i)].led
                 || snap_.tgs[static_cast<size_t>(i)].activeVoices > 0;
         for (int i = 0; i < 32; ++i) {
             const auto& btn = hwButtons_[static_cast<size_t>(i)];
-            view_.keyDown[static_cast<size_t>(i)] = btn && btn->isDown();
-            view_.keyHover[static_cast<size_t>(i)] = btn && btn->isHovered();
+            next.keyDown[static_cast<size_t>(i)] = btn && btn->isDown();
+            next.keyHover[static_cast<size_t>(i)] = btn && btn->isHovered();
         }
-        view_.unpoweredLcdLine0 = "NO TX802 XB224 ROM LOADED";
-        view_.unpoweredLcdLine1 = statusBanner.isNotEmpty()
+        next.unpoweredLcdLine0 = "NO TX802 XB224 ROM LOADED";
+        next.unpoweredLcdLine1 = statusBanner.isNotEmpty()
             ? statusBanner
             : "Click LOAD ROM / SYX or drop Yamaha TX802 v1.5 .bin / .zip here";
-        repaint();
+
+        if (next != view_ || !hasPaintedOnce_) {
+            view_ = std::move(next);
+            frameDirty_ = true;
+            repaint();
+        }
     }
 
     void resized() override {
@@ -494,6 +520,7 @@ public:
         phones_.setBounds(faceplate::silkPx(faceplate::SilkId::PhonesBushing));
         for (int i = 0; i < 32; ++i)
             hwButtons_[static_cast<size_t>(i)]->setBounds(faceplate::panelKeyPx(static_cast<PanelKey>(i)));
+        frameDirty_ = true;
     }
 
     void paint(juce::Graphics& g) override {
@@ -501,16 +528,28 @@ public:
         for (int i = 0; i < 32; ++i) {
             const auto& btn = hwButtons_[static_cast<size_t>(i)];
             if (!btn) continue;
-            view_.keyDown[static_cast<size_t>(i)] = btn->isDown();
-            view_.keyHover[static_cast<size_t>(i)] = btn->isHovered();
+            const bool down = btn->isDown();
+            const bool hover = btn->isHovered();
+            if (view_.keyDown[static_cast<size_t>(i)] != down || view_.keyHover[static_cast<size_t>(i)] != hover) {
+                view_.keyDown[static_cast<size_t>(i)] = down;
+                view_.keyHover[static_cast<size_t>(i)] = hover;
+                frameDirty_ = true;
+            }
         }
         const float ds = std::max(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
         const int w = std::max(1, juce::roundToInt(static_cast<float>(getWidth()) * ds));
         const int h = std::max(1, juce::roundToInt(static_cast<float>(getHeight()) * ds));
-        juce::Image frame(juce::Image::ARGB, w, h, true);
-        faceplate::FaceplateFrame::composite(frame, view_, chassis_, nullptr);
-        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
-        g.drawImageTransformed(frame, juce::AffineTransform::scale(1.0f / ds));
+        if (frameCache_.getWidth() != w || frameCache_.getHeight() != h) {
+            frameCache_ = juce::Image(juce::Image::ARGB, w, h, true);
+            frameDirty_ = true;
+        }
+        if (frameDirty_) {
+            faceplate::FaceplateFrame::composite(frameCache_, view_, chassis_, nullptr);
+            frameDirty_ = false;
+            hasPaintedOnce_ = true;
+        }
+        g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+        g.drawImageTransformed(frameCache_, juce::AffineTransform::scale(1.0f / ds));
     }
 
     OpenAMTX802Processor& processor_;
@@ -524,6 +563,9 @@ public:
     faceplate::PhonesJack phones_;
     faceplate::ChassisBake chassis_;
     faceplate::FaceplateView view_{};
+    juce::Image frameCache_;
+    bool frameDirty_ = true;
+    bool hasPaintedOnce_ = false;
     OpenAMTX802Processor::UiSnapshot snap_{};
     bool dragHover_ = false;
     bool blinkHigh_ = false;
@@ -552,7 +594,7 @@ public:
     void clearKeyboardNotes() { shelf_.clearKeyboardNotes(); }
     void setExternalNoteHighlight(int note, bool on) { shelf_.setExternalNoteHighlight(note, on); }
     void populatePerformanceMenu() { shelf_.populatePerformanceMenu(); }
-    void setScrollWheelEnabled(bool en) { shelf_.setScrollWheelEnabled(en); }
+    void setScrollWheelEnabled(bool en) { plate_.setScrollWheelEnabled(en); shelf_.setScrollWheelEnabled(en); }
     void updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& snap, const juce::String& status) {
         plate_.updateFromSnapshot(snap, status);
         shelf_.updateFromSnapshot(snap);
@@ -591,8 +633,8 @@ private:
 // ============================================================================
 class OpenAMTX802Editor::FmEditorOverlay : public juce::Component {
 public:
-    FmEditorOverlay(OpenAMTX802Processor& proc, std::function<void()> onClose)
-        : proc_(proc), onClose_(std::move(onClose))
+    FmEditorOverlay(OpenAMTX802Processor& proc, int initialTg, bool scrollWheelEnabled, std::function<void()> onClose)
+        : proc_(proc), onClose_(std::move(onClose)), activeTg_(std::clamp(initialTg, 0, 7))
     {
         setTitle("TX802 6-Operator FM Voice Editor");
 
@@ -609,7 +651,7 @@ public:
             tgSel_.addItem("TG " + juce::String(t), t);
             copyTgDst_.addItem("-> TG " + juce::String(t), t);
         }
-        tgSel_.setSelectedId(1, juce::dontSendNotification);
+        tgSel_.setSelectedId(activeTg_ + 1, juce::dontSendNotification);
         tgSel_.onChange = [this] { activeTg_ = std::clamp(tgSel_.getSelectedId() - 1, 0, 7); syncFromBoard(); };
         addAndMakeVisible(tgSel_);
 
@@ -635,11 +677,13 @@ public:
         algSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
         algSlider_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 36, 20);
         algSlider_.setRange(1.0, 32.0, 1.0);
+        algSlider_.setScrollWheelEnabled(scrollWheelEnabled);
         algSlider_.onValueChange = [this] {
             if (suppress_) return;
             proc_.setTgVoiceParam(activeTg_, 0, TX802Board::VoiceField::Algorithm,
                                   static_cast<uint8_t>(static_cast<int>(algSlider_.getValue()) - 1));
         };
+        algSlider_.onDragEnd = [this] { proc_.pushUndoSnapshot(); };
         addAndMakeVisible(algSlider_);
 
         fbLbl_.setText("Feedback:", juce::dontSendNotification);
@@ -647,11 +691,13 @@ public:
         fbSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
         fbSlider_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 36, 20);
         fbSlider_.setRange(0.0, 7.0, 1.0);
+        fbSlider_.setScrollWheelEnabled(scrollWheelEnabled);
         fbSlider_.onValueChange = [this] {
             if (suppress_) return;
             proc_.setTgVoiceParam(activeTg_, 0, TX802Board::VoiceField::Feedback,
                                   static_cast<uint8_t>(fbSlider_.getValue()));
         };
+        fbSlider_.onDragEnd = [this] { proc_.pushUndoSnapshot(); };
         addAndMakeVisible(fbSlider_);
 
         for (int opNum = 1; opNum <= 6; ++opNum) {
@@ -694,17 +740,20 @@ public:
                         mask |= static_cast<uint8_t>(1u << (5 - k));
                 }
                 proc_.setTgVoiceParam(activeTg_, 0, TX802Board::VoiceField::OpEnableMask, mask);
+                proc_.pushUndoSnapshot();
             };
             addAndMakeVisible(r.enable);
 
-            auto setupS = [this, romIdx](juce::Slider& s, double lo, double hi, TX802Board::VoiceField field) {
+            auto setupS = [this, romIdx, scrollWheelEnabled](juce::Slider& s, double lo, double hi, TX802Board::VoiceField field) {
                 s.setSliderStyle(juce::Slider::LinearHorizontal);
                 s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 34, 18);
                 s.setRange(lo, hi, 1.0);
+                s.setScrollWheelEnabled(scrollWheelEnabled);
                 s.onValueChange = [this, romIdx, field, &s] {
                     if (suppress_) return;
                     proc_.setTgVoiceParam(activeTg_, romIdx, field, static_cast<uint8_t>(s.getValue()));
                 };
+                s.onDragEnd = [this] { proc_.pushUndoSnapshot(); };
                 addAndMakeVisible(s);
             };
             setupS(r.ol, 0.0, 99.0, TX802Board::VoiceField::OpOl);
@@ -726,6 +775,7 @@ public:
             row.slider.setSliderStyle(juce::Slider::LinearHorizontal);
             row.slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 18);
             row.slider.setDoubleClickReturnValue(true, 1.0);
+            row.slider.setScrollWheelEnabled(scrollWheelEnabled);
             row.slider.addMouseListener(this, false);
             addAndMakeVisible(row.slider);
             row.attach = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -743,6 +793,20 @@ public:
                 return;
             }
         }
+    }
+
+    void setScrollWheelEnabled(bool en) {
+        algSlider_.setScrollWheelEnabled(en);
+        fbSlider_.setScrollWheelEnabled(en);
+        for (auto& r : opRows_) {
+            r.ol.setScrollWheelEnabled(en);
+            r.fc.setScrollWheelEnabled(en);
+            r.ff.setScrollWheelEnabled(en);
+            r.r1.setScrollWheelEnabled(en);
+            r.r4.setScrollWheelEnabled(en);
+        }
+        for (auto& r : tgTrim_)
+            r.slider.setScrollWheelEnabled(en);
     }
 
     void syncFromBoard() {
@@ -955,6 +1019,7 @@ OpenAMTX802Editor::OpenAMTX802Editor(OpenAMTX802Processor& p)
 
 OpenAMTX802Editor::~OpenAMTX802Editor() {
     stopTimer();
+    releaseQwertyNotes();
     setLookAndFeel(nullptr);
 }
 
@@ -1023,8 +1088,10 @@ void OpenAMTX802Editor::updateThemeAndSettings() {
     hoverBar_.setTheme(th);
     hoverBarVisible_ = s.hoverBarEnabled;
     hoverBar_.setVisible(hoverBarVisible_);
-    setWantsKeyboardFocus(s.qwertyCaptureEnabled);
+    setWantsKeyboardFocus(s.qwertyCaptureEnabled
+                          || processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone);
     if (rack_) rack_->setScrollWheelEnabled(s.scrollWheelEnabled);
+    if (fmOverlay_) fmOverlay_->setScrollWheelEnabled(s.scrollWheelEnabled);
     if (s.tooltipsEnabled && !tooltipWindow_)
         tooltipWindow_ = std::make_unique<juce::TooltipWindow>(this, 450);
     else if (!s.tooltipsEnabled)
@@ -1069,19 +1136,23 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
         cb.onExportSyx = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Export TX802 Active Voice SysEx (.syx)",
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("TX802_Voice.syx"), "*.syx");
+            juce::Component::SafePointer<OpenAMTX802Editor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f != juce::File()) processor_.exportCurrentVoiceSysex(f);
+                    if (f != juce::File()) safe->processor_.exportCurrentVoiceSysex(f);
                 });
         };
         cb.onExportZip = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Export TX802 Patch Pack (.zip)",
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("TX802_Pack.zip"), "*.zip");
+            juce::Component::SafePointer<OpenAMTX802Editor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f != juce::File()) processor_.exportPatchPackZip(f);
+                    if (f != juce::File()) safe->processor_.exportPatchPackZip(f);
                 });
         };
         cb.onCreateUserBank = [this](const juce::String& n) { processor_.createUserPatchBank(n); if (patchBrowser_) patchBrowser_->reload(); };
@@ -1101,19 +1172,23 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
         hwInfo.onBackupNvram = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Backup TX802 24KB SRAM (.bin)",
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("TX802_SRAM.bin"), "*.bin");
+            juce::Component::SafePointer<OpenAMTX802Editor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f != juce::File()) processor_.backupNvramToFile(f);
+                    if (f != juce::File()) safe->processor_.backupNvramToFile(f);
                 });
         };
         hwInfo.onRestoreNvram = [this] {
             fileChooser_ = std::make_unique<juce::FileChooser>("Restore TX802 24KB SRAM (.bin)",
                 juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), "*.bin");
+            juce::Component::SafePointer<OpenAMTX802Editor> safe(this);
             fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                [this](const juce::FileChooser& fc) {
+                [safe](const juce::FileChooser& fc) {
+                    if (safe == nullptr) return;
                     const auto f = fc.getResult();
-                    if (f.existsAsFile()) { processor_.restoreNvramFromFile(f); refreshFromProcessor(); }
+                    if (f.existsAsFile()) { safe->processor_.restoreNvramFromFile(f); safe->refreshFromProcessor(); }
                 });
         };
 
@@ -1147,7 +1222,9 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
         settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(processor_.extendedSettings().theme, juce::Colour(faceplate::kSilkRed)));
         addAndMakeVisible(*settingsDialog_);
     } else if (mode == 3) {
-        fmOverlay_ = std::make_unique<FmEditorOverlay>(processor_, [this] { setOverlayMode(0); });
+        fmOverlay_ = std::make_unique<FmEditorOverlay>(
+            processor_, static_cast<int>(snap_.selectedTg),
+            processor_.extendedSettings().scrollWheelEnabled, [this] { setOverlayMode(0); });
         addAndMakeVisible(*fmOverlay_);
     }
 
@@ -1165,14 +1242,16 @@ void OpenAMTX802Editor::openFileChooser() {
         "*.bin;*.rom;*.zip;*.syx;*.oamtx");
 
     auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
-    fileChooser_->launchAsync(flags, [this](const juce::FileChooser& fc) {
+    juce::Component::SafePointer<OpenAMTX802Editor> safe(this);
+    fileChooser_->launchAsync(flags, [safe](const juce::FileChooser& fc) {
+        if (safe == nullptr) return;
         auto f = fc.getResult();
         if (f.existsAsFile()) {
             juce::String msg;
-            processor_.loadFileFromDisk(f, msg);
-            statusBanner_ = msg;
-            populatePerformanceMenu();
-            refreshFromProcessor();
+            safe->processor_.loadFileFromDisk(f, msg);
+            safe->statusBanner_ = msg;
+            safe->populatePerformanceMenu();
+            safe->refreshFromProcessor();
         }
     });
 }
@@ -1206,19 +1285,38 @@ void OpenAMTX802Editor::filesDropped(const juce::StringArray& files, int, int) {
     refreshFromProcessor();
 }
 
+void OpenAMTX802Editor::releaseQwertyNotes() {
+    for (size_t n = 0; n < qwertyNotesDown_.size(); ++n) {
+        if (!qwertyNotesDown_[n]) continue;
+        qwertyNotesDown_[n] = false;
+        if (rack_) rack_->setExternalNoteHighlight(static_cast<int>(n), false);
+        processor_.sendVirtualMidiNote(static_cast<int>(n), false, 0);
+    }
+}
+
+void OpenAMTX802Editor::focusLost(FocusChangeType) {
+    releaseQwertyNotes();
+}
+
 bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
+    if (key == juce::KeyPress::escapeKey) {
+        if (activeOverlay_ != 0) { setOverlayMode(0); return true; }
+        if (rack_) rack_->clearKeyboardNotes();
+        releaseQwertyNotes();
+        processor_.midiPanic();
+        return true;
+    }
+    if (activeOverlay_ != 0)
+        return false;
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) processor_.performRedo();
         else processor_.performUndo();
         refreshFromProcessor();
         return true;
     }
-    if (key == juce::KeyPress::escapeKey) {
-        if (activeOverlay_ != 0) { setOverlayMode(0); return true; }
-        if (rack_) rack_->clearKeyboardNotes();
-        processor_.midiPanic();
-        return true;
-    }
+    const auto mods = key.getModifiers();
+    if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown())
+        return false;
     const bool qwertyOn = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
                        || processor_.extendedSettings().qwertyCaptureEnabled;
     if (!qwertyOn)
@@ -1246,6 +1344,11 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenAMTX802Editor::keyStateChanged(bool) {
+    const auto mods = juce::ModifierKeys::getCurrentModifiers();
+    if (activeOverlay_ != 0 || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
+        releaseQwertyNotes();
+        return false;
+    }
     const bool qwertyOn = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
                        || processor_.extendedSettings().qwertyCaptureEnabled;
     if (!qwertyOn)
