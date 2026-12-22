@@ -88,10 +88,18 @@ OpenAMTX802Processor::OpenAMTX802Processor()
     for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
     activeMidiNotes_.fill(false);
 
+    ccMasterGain_ = midiCc_.findEntry("masterGain");
+    ccStereoWidth_ = midiCc_.findEntry("stereoWidth");
+    ccAuthenticDac_ = midiCc_.findEntry("authenticDac");
+    for (int t = 0; t < 8; ++t)
+        ccTgVol_[static_cast<size_t>(t)] = midiCc_.findEntry("tg" + juce::String(t + 1) + "_vol");
+
     // Load persisted default preferences if present (Post-FX remains bypassed by default)
     if (auto xml = juce::parseXML(defaultSettingsFile()))
         extSettings_.fromXml(xml.get());
     extSettings_.rt.postFx.enabled = false;
+    if (auto* p = apvts_.getParameter("authenticDac"))
+        p->setValueNotifyingHost(extSettings_.rt.authenticDac ? 1.0f : 0.0f);
     rtSettingsBuf_.publish(extSettings_.rt);
 
     board_.setMidiOutCallback([this](uint8_t byte) {
@@ -129,6 +137,11 @@ juce::File OpenAMTX802Processor::defaultSettingsFile() const {
 void OpenAMTX802Processor::applyExtendedSettings(const suite::ExtendedSettings& s) {
     extSettings_ = s;
     rtSettingsBuf_.publish(extSettings_.rt);
+    if (auto* p = apvts_.getParameter("authenticDac")) {
+        const float want = s.rt.authenticDac ? 1.0f : 0.0f;
+        if (std::abs(p->getValue() - want) > 0.25f)
+            p->setValueNotifyingHost(want);
+    }
     updateLatencyOnMessageThread();
     lastSession_.markDirty();
 }
@@ -420,10 +433,22 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
             case UiCmd::Type::PanelKeyState: {
                 const auto key = static_cast<PanelKey>(cmd.a);
                 const bool down = (cmd.b != 0);
-                if (cmd.a >= 0 && cmd.a < 32 && latchedKeys_[static_cast<size_t>(cmd.a)].load(std::memory_order_relaxed)) {
-                    board_.setKeyDown(key, true);
-                } else {
-                    board_.setKeyDown(key, down);
+                if (cmd.a >= 0 && cmd.a < 32) {
+                    const auto idx = static_cast<size_t>(cmd.a);
+                    if (latchedKeys_[idx].load(std::memory_order_relaxed)) {
+                        board_.setKeyDown(key, true);
+                        keyHoldSamples_[idx] = 0;
+                        keyPendingUp_[idx] = false;
+                    } else if (down) {
+                        board_.setKeyDown(key, true);
+                        keyPendingUp_[idx] = false;
+                        keyHoldSamples_[idx] = std::max(256, static_cast<int>(currentSampleRate_ * 0.055));
+                    } else if (keyHoldSamples_[idx] > 0) {
+                        keyPendingUp_[idx] = true;
+                    } else {
+                        board_.setKeyDown(key, false);
+                        keyPendingUp_[idx] = false;
+                    }
                 }
                 break;
             }
@@ -584,9 +609,9 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     drainUiCommandsLocked();
 
-    const float gain = midiCc_.valueFor("masterGain");
-    const float width = midiCc_.valueFor("stereoWidth");
-    const bool dac16 = (midiCc_.valueFor("authenticDac") > 0.5f) && rt.authenticDac;
+    const float gain = MidiCcMapping::valueForEntry(ccMasterGain_);
+    const float width = MidiCcMapping::valueForEntry(ccStereoWidth_);
+    const bool dac16 = (MidiCcMapping::valueForEntry(ccAuthenticDac_) > 0.5f);
 
     board_.setTurboMidi(rt.turboMidi);
     board_.setClockScale(rt.dspClockPercent);
@@ -595,11 +620,8 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     board_.synth().setAuthenticDac16(dac16);
     board_.synth().setVintageDrift(rt.vintageDrift);
 
-    static constexpr const char* kTgVolIds[8] = {
-        "tg1_vol", "tg2_vol", "tg3_vol", "tg4_vol", "tg5_vol", "tg6_vol", "tg7_vol", "tg8_vol"
-    };
     for (int t = 0; t < 8; ++t)
-        board_.synth().setTgVolumeTrim(t, midiCc_.valueFor(kTgVolIds[t]));
+        board_.synth().setTgVolumeTrim(t, MidiCcMapping::valueForEntry(ccTgVol_[static_cast<size_t>(t)]));
 
     // DAW playhead tempo + MIDI Clock (0xF8 / 0xFA / 0xFC) bridge
     double hostBpm = 120.0;
@@ -789,6 +811,17 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (cursor < numSamples)
         renderSlice(cursor, numSamples - cursor);
 
+    for (size_t i = 0; i < keyHoldSamples_.size(); ++i) {
+        if (keyHoldSamples_[i] <= 0) continue;
+        keyHoldSamples_[i] -= numSamples;
+        if (keyHoldSamples_[i] > 0) continue;
+        keyHoldSamples_[i] = 0;
+        if (!keyPendingUp_[i]) continue;
+        keyPendingUp_[i] = false;
+        if (!latchedKeys_[i].load(std::memory_order_relaxed))
+            board_.setKeyDown(static_cast<PanelKey>(i), false);
+    }
+
     // Optional bypassable modern Post-FX Rack (bypassed by default for authentic dry TX802 sound)
     postFx_.process(outL, renderR, numSamples, rt.postFx, hostBpm);
 
@@ -940,8 +973,8 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
     }
 
     pod.totalActiveVoices = tel.totalActiveVoices;
-    pod.peakL = std::max(tel.peakL, peakL);
-    pod.peakR = std::max(tel.peakR, peakR);
+    pod.peakL = peakL;
+    pod.peakR = peakR;
     pod.grDb = grDb;
     pod.clipped = clipped;
     pod.cpuPct = cpuPct;
@@ -1202,6 +1235,11 @@ const juce::String OpenAMTX802Processor::getProgramName(int index) {
 }
 
 juce::String OpenAMTX802Processor::currentPatchDisplayName() const {
+    const auto snap = getUiSnapshot();
+    if (snap.romLoaded && !snap.perfName.empty()) {
+        return juce::String(static_cast<int>(snap.currentPerf) + 1).paddedLeft('0', 2)
+             + " " + juce::String(snap.perfName).trimEnd();
+    }
     return activePatchName_;
 }
 

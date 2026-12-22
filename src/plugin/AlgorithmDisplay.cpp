@@ -71,6 +71,23 @@ AlgorithmDisplay::AlgorithmDisplay() {
 }
 
 void AlgorithmDisplay::setVoiceInfo(const TX802Board::VoiceInspector& info, int selectedTg, bool romLoaded) {
+    auto sameOp = [](const TX802Board::VoiceInspector::OpInfo& a, const TX802Board::VoiceInspector::OpInfo& b) {
+        return a.ol == b.ol && a.mode == b.mode && a.fc == b.fc && a.ff == b.ff && a.det == b.det
+            && a.r1 == b.r1 && a.r4 == b.r4;
+    };
+    bool same = (romLoaded_ == romLoaded)
+             && (selectedTg_ == selectedTg)
+             && (info_.algorithm == info.algorithm)
+             && (info_.feedback == info.feedback)
+             && (info_.opEnableMask == info.opEnableMask)
+             && (info_.lfoWave == info.lfoWave)
+             && (info_.lfoSpeed == info.lfoSpeed)
+             && (info_.monoMode == info.monoMode)
+             && (info_.voiceName == info.voiceName);
+    for (size_t i = 0; same && i < info_.ops.size(); ++i)
+        same = sameOp(info_.ops[i], info.ops[i]);
+    if (same)
+        return;
     info_ = info;
     selectedTg_ = selectedTg;
     romLoaded_ = romLoaded;

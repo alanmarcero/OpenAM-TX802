@@ -50,6 +50,7 @@ class HardwareKeyButton : public juce::Component, public juce::SettableTooltipCl
 public:
     HardwareKeyButton(PanelKey key, const juce::String& label, const juce::String& subLabel,
                       juce::Colour baseCol, juce::Colour accentCol);
+    ~HardwareKeyButton() override;
 
     std::function<void(PanelKey, bool)> onPressChanged;
     std::function<void(PanelKey)> onToggleLatch;
@@ -62,13 +63,13 @@ public:
     void mouseDown(const juce::MouseEvent& e) override;
     void mouseUp(const juce::MouseEvent& e) override;
     void mouseEnter(const juce::MouseEvent&) override {
+        if (hovered_) return;
         hovered_ = true;
-        repaint();
         if (auto* p = getParentComponent()) p->repaint();
     }
     void mouseExit(const juce::MouseEvent&) override {
+        if (!hovered_) return;
         hovered_ = false;
-        repaint();
         if (auto* p = getParentComponent()) p->repaint();
     }
     bool isDown() const { return pressed_ || latched_; }
@@ -100,6 +101,7 @@ public:
 
     std::function<void()> onRightClick;
     std::function<void(bool)> onHoverChanged;
+    std::function<double()> displayValueGetter;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
@@ -139,6 +141,7 @@ public:
     void resized() override;
     bool keyPressed(const juce::KeyPress& key) override;
     bool keyStateChanged(bool isKeyDown) override;
+    void focusLost(FocusChangeType cause) override;
 
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void fileDragEnter(const juce::StringArray&, int, int) override;
@@ -171,6 +174,7 @@ private:
     void updateHoverParam(const juce::String& paramId, const juce::String& desc);
     int logicalContentHeight() const;
     void updateAspectConstraints();
+    void releaseQwertyNotes();
 
     OpenAMTX802Processor& processor_;
     TX802LookAndFeel laf_;

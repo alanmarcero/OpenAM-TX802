@@ -10,19 +10,14 @@ void LcdComponent::setSnapshot(const HD44780::Snapshot& snap, bool romLoaded, co
     snap_ = snap;
     romLoaded_ = romLoaded;
     statusHint_ = statusHint;
-    repaint();
 }
 
 void LcdComponent::setBlinkPhase(bool blinkHigh) {
-    if (blinkHigh_ != blinkHigh) {
-        blinkHigh_ = blinkHigh;
-        if (snap_.blinkOn || snap_.cursorOn)
-            repaint();
-    }
+    blinkHigh_ = blinkHigh;
 }
 
 void LcdComponent::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) {
-    if (!onWheelStep || std::abs(wheel.deltaY) < 0.01f) return;
+    if (!scrollWheelEnabled_ || !onWheelStep || std::abs(wheel.deltaY) < 0.01f) return;
     onWheelStep(wheel.deltaY > 0.0f ? 1 : -1);
 }
 
