@@ -15,5 +15,6 @@ Thumbs.db
 *.epm
 *.eprom
 *.syx
+!presets/Alan_M_*.syx
 roms/
 ROMs/

@@ -244,6 +244,7 @@ private:
     };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    void seedDefaultAlanMBankLocked(bool singleVoicePerf);
     bool tryLoadRomBytes(const std::vector<uint8_t>& bytes, const juce::String& sourceName, juce::String& msg);
     bool tryLoadZipArchive(const juce::File& zipFile, juce::String& msg);
     void enqueueUiCmd(const UiCmd& cmd);
