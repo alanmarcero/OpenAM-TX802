@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Tx802PresetData.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -106,7 +107,16 @@ OpenAMTX802Processor::OpenAMTX802Processor()
         midiOutRing_.push(byte);
     });
 
-    autoDiscoverAndLoadRom();
+    {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        seedDefaultAlanMBankLocked(true);
+    }
+    if (autoDiscoverAndLoadRom()) {
+        std::lock_guard<std::mutex> lk(boardMutex_);
+        seedDefaultAlanMBankLocked(true);
+    }
+    activePatchUri_ = "tx802://voice/int/0";
+    activePatchName_ = "I01 " + juce::String(board_.getInternalVoiceName(0));
     rebuildPatchBanks();
 
     {
@@ -167,6 +177,39 @@ void OpenAMTX802Processor::clearAuxDelay() noexcept {
     auxDelayActive_ = false;
 }
 
+void OpenAMTX802Processor::seedDefaultAlanMBankLocked(bool singleVoicePerf) {
+    const auto* raw = reinterpret_cast<const uint8_t*>(tx802presets::Alan_M_TX802_Bank_A_syx);
+    const size_t rawLen = static_cast<size_t>(tx802presets::Alan_M_TX802_Bank_A_syxSize);
+    if (raw == nullptr || rawLen < 8208)
+        return;
+    auto sram = board_.saveSramState();
+    if (sram.size() != TX802Board::SRAM_SIZE)
+        return;
+    std::memcpy(&sram[0x4000], raw + 6, 4096);
+    std::memcpy(&sram[0x5000], raw + 4104 + 6, 4096);
+    if (singleVoicePerf) {
+        for (size_t i = 0; i < 8; ++i) {
+            sram[0x1800 + i] = 0;   // Master TG 0 (16-voice polyphonic single voice)
+            sram[0x1808 + i] = 16;  // OMNI
+            sram[0x1810 + i] = 0;   // Internal Voice 0
+            sram[0x1818 + i] = 7;   // Detune 0
+            sram[0x1820 + i] = 98;  // Volume
+            sram[0x1828 + i] = 3;   // Out I+II
+            sram[0x1830 + i] = 0;   // Note Low C-2
+            sram[0x1838 + i] = 127; // Note High G8
+            sram[0x1840 + i] = 24;  // Note Shift 0st
+            sram[0x1848 + i] = 0;
+            sram[0x1850 + i] = 0;
+            sram[0x1858 + i] = 0;
+        }
+        static constexpr const char kPerfLabel[21] = "ALAN M BANK A       ";
+        std::memcpy(&sram[0x1860], kPerfLabel, 20);
+    }
+    board_.loadSramState(sram);
+    if (singleVoicePerf)
+        board_.loadVoiceIntoTg(0, 0, 0);
+}
+
 bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, const juce::String& sourceName, juce::String& msg) {
     if (bytes.size() != TX802Board::PROG_ROM_SIZE) {
         msg = "Expected 32 KB (32768 byte) TX802 ROM image.";
@@ -180,6 +223,8 @@ bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, co
         romSha256Hex_ = juce::String(suite::sha256Hex(bytes.data(), bytes.size()));
         romCrc32Hex_ = juce::String::formatted("%08X", suite::crc32(bytes.data(), bytes.size()));
         board_.powerOn(false);
+        const bool keepVoiceMode = !activePatchUri_.startsWith("tx802://perf/");
+        seedDefaultAlanMBankLocked(keepVoiceMode);
         previewShowcase_.store(false, std::memory_order_relaxed);
         publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
         msg = "Loaded TX802 Program ROM (" + juce::String(board_.romVersionString()) + ")";
@@ -1235,6 +1280,8 @@ const juce::String OpenAMTX802Processor::getProgramName(int index) {
 }
 
 juce::String OpenAMTX802Processor::currentPatchDisplayName() const {
+    if (activePatchUri_.startsWith("tx802://voice/") && activePatchName_.isNotEmpty())
+        return activePatchName_;
     const auto snap = getUiSnapshot();
     if (snap.romLoaded && !snap.perfName.empty()) {
         return juce::String(static_cast<int>(snap.currentPerf) + 1).paddedLeft('0', 2)
@@ -1248,7 +1295,57 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
     std::lock_guard<std::mutex> lk(boardMutex_);
     const auto sram = board_.saveSramState();
 
-    // Bank 1: 64 Internal Performances
+    // Bank 1 (Default): Alan M Bank A (64 Internal SRAM Voices)
+    {
+        suite::BankRecord b;
+        b.id = "tx802_int_voice";
+        b.name = "Alan M Bank A (64)";
+        b.kind = suite::BankKind::Factory;
+        b.readOnly = true;
+        for (int i = 0; i < 64; ++i) {
+            const juce::String nm(board_.getInternalVoiceName(i));
+            suite::PatchRecord rec;
+            rec.uri = "tx802://voice/int/" + juce::String(i);
+            rec.bankId = b.id;
+            rec.slotIndex = i;
+            rec.name = "I" + juce::String(i + 1).paddedLeft('0', 2) + " " + nm;
+            rec.nativeCategory = "Alan M FM";
+            rec.stdCategory = inferCategory(nm);
+            rec.readOnly = true;
+            rec.contentHash = suite::fnv1a64(&sram[0x4000 + static_cast<size_t>(i) * 128], 128);
+            b.patches.push_back(std::move(rec));
+        }
+        banks.push_back(std::move(b));
+    }
+
+    // Bank 2 & 3: Factory Preset ROM Bank A & B (64 each)
+    for (int pb = 0; pb < 2; ++pb) {
+        suite::BankRecord b;
+        b.id = (pb == 0) ? "tx802_rom_a" : "tx802_rom_b";
+        b.name = (pb == 0) ? "Preset ROM Bank A (64)" : "Preset ROM Bank B (64)";
+        b.kind = suite::BankKind::Factory;
+        b.readOnly = true;
+        const char prefix = (pb == 0) ? 'A' : 'B';
+        for (int i = 0; i < 64; ++i) {
+            const juce::String nm(board_.getPresetVoiceName(pb, i));
+            uint8_t packed[128]{};
+            for (int j = 0; j < 128; ++j)
+                packed[j] = board_.dataRom().readBank(static_cast<uint8_t>(2 + pb), static_cast<uint16_t>(i * 128 + j));
+            suite::PatchRecord rec;
+            rec.uri = "tx802://voice/rom" + juce::String(pb == 0 ? "a/" : "b/") + juce::String(i);
+            rec.bankId = b.id;
+            rec.slotIndex = i;
+            rec.name = juce::String::charToString(prefix) + juce::String(i + 1).paddedLeft('0', 2) + " " + nm;
+            rec.nativeCategory = (pb == 0) ? "ROM A" : "ROM B";
+            rec.stdCategory = inferCategory(nm);
+            rec.readOnly = true;
+            rec.contentHash = suite::fnv1a64(packed, 128);
+            b.patches.push_back(std::move(rec));
+        }
+        banks.push_back(std::move(b));
+    }
+
+    // Bank 4: 64 Factory Internal Performances
     {
         suite::BankRecord b;
         b.id = "tx802_int_perf";
@@ -1272,56 +1369,6 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
             rec.stdCategory = inferCategory(clean);
             rec.readOnly = true;
             rec.contentHash = suite::fnv1a64(&sram[off], 84);
-            b.patches.push_back(std::move(rec));
-        }
-        banks.push_back(std::move(b));
-    }
-
-    // Bank 2: 64 Internal Voices
-    {
-        suite::BankRecord b;
-        b.id = "tx802_int_voice";
-        b.name = "Internal Voices (64)";
-        b.kind = suite::BankKind::HardwareRom;
-        b.readOnly = true;
-        for (int i = 0; i < 64; ++i) {
-            const juce::String nm(board_.getInternalVoiceName(i));
-            suite::PatchRecord rec;
-            rec.uri = "tx802://voice/int/" + juce::String(i);
-            rec.bankId = b.id;
-            rec.slotIndex = i;
-            rec.name = "I" + juce::String(i + 1).paddedLeft('0', 2) + " " + nm;
-            rec.nativeCategory = "Internal FM";
-            rec.stdCategory = inferCategory(nm);
-            rec.readOnly = true;
-            rec.contentHash = suite::fnv1a64(&sram[0x4000 + static_cast<size_t>(i) * 128], 128);
-            b.patches.push_back(std::move(rec));
-        }
-        banks.push_back(std::move(b));
-    }
-
-    // Bank 3 & 4: Preset ROM Bank A & B (64 each)
-    for (int pb = 0; pb < 2; ++pb) {
-        suite::BankRecord b;
-        b.id = (pb == 0) ? "tx802_rom_a" : "tx802_rom_b";
-        b.name = (pb == 0) ? "Preset ROM Bank A (64)" : "Preset ROM Bank B (64)";
-        b.kind = suite::BankKind::Factory;
-        b.readOnly = true;
-        const char prefix = (pb == 0) ? 'A' : 'B';
-        for (int i = 0; i < 64; ++i) {
-            const juce::String nm(board_.getPresetVoiceName(pb, i));
-            uint8_t packed[128]{};
-            for (int j = 0; j < 128; ++j)
-                packed[j] = board_.dataRom().readBank(static_cast<uint8_t>(2 + pb), static_cast<uint16_t>(i * 128 + j));
-            suite::PatchRecord rec;
-            rec.uri = "tx802://voice/rom" + juce::String(pb == 0 ? "a/" : "b/") + juce::String(i);
-            rec.bankId = b.id;
-            rec.slotIndex = i;
-            rec.name = juce::String::charToString(prefix) + juce::String(i + 1).paddedLeft('0', 2) + " " + nm;
-            rec.nativeCategory = (pb == 0) ? "ROM A" : "ROM B";
-            rec.stdCategory = inferCategory(nm);
-            rec.readOnly = true;
-            rec.contentHash = suite::fnv1a64(packed, 128);
             b.patches.push_back(std::move(rec));
         }
         banks.push_back(std::move(b));

@@ -68,6 +68,13 @@ if(TX802_BUILD_PLUGIN)
         list(APPEND TX802_FORMATS LV2)
     endif()
 
+    juce_add_binary_data(Tx802PresetData
+        HEADER_NAME "Tx802PresetData.h"
+        NAMESPACE tx802presets
+        SOURCES presets/Alan_M_TX802_Bank_A.syx
+    )
+    set_target_properties(Tx802PresetData PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
     juce_add_plugin(OpenAM_TX802
         COMPANY_NAME "Alan Marcero"
         COMPANY_WEBSITE "https://github.com/alanmarcero/OpenAM-TX802"
@@ -126,6 +133,7 @@ if(TX802_BUILD_PLUGIN)
 
     target_link_libraries(OpenAM_TX802 PRIVATE
         tx802_core
+        Tx802PresetData
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
@@ -185,6 +193,7 @@ if(TX802_BUILD_PLUGIN)
     )
     target_link_libraries(render_screenshot PRIVATE
         tx802_core
+        Tx802PresetData
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra
