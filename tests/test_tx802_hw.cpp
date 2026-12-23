@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -332,7 +333,48 @@ static bool testDspRegressions() {
         return false;
     }
 
-    std::cout << "  PASS (cmd $57 law, PMD/PMS ~23.6 st, LFD gating, 2-stage delay, LKS=$7FFF, S&H per-TG LCG)\n";
+    // Smooth release tail regression: soft-velocity carrier (noteAtten=0x2F) must fade smoothly through <-60 dB to <-95 dB with zero abrupt cliff
+    {
+        YM2604_OPS2 s;
+        setupCarrier(s, 0, 0);
+        s.setAuthenticDac16(false);
+        send(s, 0x0E, {5});
+        send(s, 0x00, {63, 63, 63, 38});
+        send(s, 0x75, {255, 255, 255, 255, 255, 0x2F});
+        send(s, 0x81, {0x00});
+        constexpr int kWin = 480; // 10 ms @ 48 kHz
+        std::vector<float> winL(kWin), winR(kWin);
+        std::vector<float> holdL(kWin * 10), holdR(kWin * 10);
+        s.renderBlock(holdL.data(), holdR.data(), kWin * 10);
+
+        send(s, 0x71, {0x02});
+        std::vector<double> windowsDb(80);
+        std::generate(windowsDb.begin(), windowsDb.end(), [&] {
+            s.renderBlock(winL.data(), winR.data(), kWin);
+            const double sumSq = std::inner_product(winL.begin(), winL.end(), winL.begin(), 0.0)
+                               + std::inner_product(winR.begin(), winR.end(), winR.begin(), 0.0);
+            const double rms = std::sqrt(sumSq / static_cast<double>(2 * kWin));
+            return 20.0 * std::log10(std::max(rms, 1.0e-9));
+        });
+
+        const auto cliffIt = std::adjacent_find(windowsDb.begin(), windowsDb.end(), [](double prev, double next) {
+            return prev > -85.0 && (prev - next) > 12.0;
+        });
+        const auto spikeIt = std::adjacent_find(windowsDb.begin(), windowsDb.end(), [](double prev, double next) {
+            return next > -90.0 && (next - prev) > 2.0;
+        });
+        const auto tailWindows = std::count_if(windowsDb.begin(), windowsDb.end(), [](double db) {
+            return db < -60.0 && db > -88.0;
+        });
+        if (windowsDb.front() < -35.0 || windowsDb.back() > -95.0
+            || cliffIt != windowsDb.end() || spikeIt != windowsDb.end() || tailWindows < 5) {
+            std::cerr << "  FAIL: release tail not smooth (start=" << windowsDb.front()
+                      << " end=" << windowsDb.back() << " tailWins=" << tailWindows << ")\n";
+            return false;
+        }
+    }
+
+    std::cout << "  PASS (cmd $57 law, PMD/PMS ~23.6 st, LFD gating, 2-stage delay, LKS=$7FFF, S&H per-TG LCG, smooth -96 dB release)\n";
     return true;
 }
 

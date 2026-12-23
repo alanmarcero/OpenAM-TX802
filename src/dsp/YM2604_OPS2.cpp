@@ -59,7 +59,7 @@ void YM2604_OPS2::initTables() {
 }
 
 int32_t YM2604_OPS2::lookupSinExp(uint32_t phase10, int32_t atten12) {
-    if (atten12 >= 3840) return 0; // < -90 dB -> silent
+    if (atten12 >= 4096) return 0; // < -96 dB -> silent
     if (atten12 < 0) atten12 = 0;
 
     uint32_t quad = (phase10 >> 8) & 3;
@@ -68,11 +68,11 @@ int32_t YM2604_OPS2::lookupSinExp(uint32_t phase10, int32_t atten12) {
 
     int32_t totalLog = static_cast<int32_t>(sLogSin_[idx]) + atten12;
     int32_t shift = totalLog >> 8;
-    if (shift >= 15) return 0;
+    if (shift >= 19) return 0;
     int32_t frac = totalLog & 0xFF;
 
-    // 11-bit mantissa shifted left 3 -> 14-bit peak (~16384), then shifted right by integer octave
-    int32_t mag = (static_cast<int32_t>(sExpTable_[frac]) << 3) >> shift;
+    // 11-bit mantissa shifted left 7 -> 18-bit peak (~262144), preserving smooth -96 dB release tails
+    int32_t mag = (static_cast<int32_t>(sExpTable_[frac]) << 7) >> shift;
     return (quad & 2) ? -mag : mag;
 }
 
@@ -727,7 +727,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
             }
 
             const bool carrierRisingInRelease = (opS.stage == 3 && opP.egLevel[3] < 60 && opS.envAtten > static_cast<double>(opP.egLevel[3]) * 64.0);
-            if (opP.isCarrier && (opS.stage < 4 || opS.stage == 5) && (opS.envAtten < 3800.0 || carrierRisingInRelease) && opS.noteAtten < 0xFE) {
+            if (opP.isCarrier && (opS.stage < 4 || opS.stage == 5) && (opS.envAtten < 4092.0 || carrierRisingInRelease) && opS.noteAtten < 0xFE) {
                 anyCarrierAlive = true;
             }
 
@@ -777,12 +777,12 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         }
 
         // 4. Evaluate 6-operator FM graph for the active algorithm (0..31 -> Alg 1..32)
-        // Exact YM2604 / DX7 modulation index calibration:
-        // Nominal OL=99, KVS=0 sends noteAtten=$0F -> lookupSinExp peak = 10172.
-        // (10172 * 13) >> 6 = 2066 in 10-bit phase (1024 = 2*pi) -> exact DX7 4*pi rad max modulation index!
-        // Feedback: (avg * 13) >> (14 - fb) -> FB=7 gives 2*pi rad, FB=6 gives pi rad (classic crisp sawtooth).
+        // Exact YM2604 / DX7 modulation index calibration (with 16x sub-LSB lookupSinExp precision):
+        // Nominal OL=99, KVS=0 sends noteAtten=$0F -> lookupSinExp peak = 162752 (10172 * 16).
+        // (162752 * 13) >> 10 = 2066 in 10-bit phase (1024 = 2*pi) -> exact DX7 4*pi rad max modulation index!
+        // Feedback: (avg * 13) >> (19 - fb) -> FB=7 gives pi rad, FB=6 gives 0.5*pi rad (classic crisp sawtooth).
         auto evalOp = [&](int idx, int32_t modIn) -> int32_t {
-            int32_t modShift = (modIn * 13) >> 6;
+            int32_t modShift = (modIn * 13) >> 10;
             uint32_t ph = (opPhase10[idx] + static_cast<uint32_t>(modShift)) & 0x3FFu;
             return lookupSinExp(ph, opAtten[idx]);
         };
@@ -794,7 +794,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 // Authentic DX7 2-sample averaged feedback (prevents Nyquist oscillation!)
                 // Exact YM21280/YM2604 calibration: FB=7 @ OL=99, KVS=0 -> pi rad (516 in 10-bit phase = rich musical sawtooth)
                 int32_t avg = (os.fbPrev1 + os.fbPrev2) >> 1;
-                fbMod = (avg * 13) >> (15 - v.feedback); // fb=7 -> >>8 (pi @ OL99), fb=6 -> >>9 (0.5*pi)
+                fbMod = (avg * 13) >> (19 - v.feedback); // fb=7 -> >>12 (pi @ OL99), fb=6 -> >>13 (0.5*pi)
             }
             uint32_t ph = (opPhase10[idx] + static_cast<uint32_t>(fbMod)) & 0x3FFu;
             int32_t out = lookupSinExp(ph, opAtten[idx]);
@@ -824,7 +824,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 carrierSum = o1 + o4;
                 break;
             case 3: { // Alg 4: [6->5->4(fb->6)] + [3->2->1]
-                int32_t fbMod = (v.feedback > 0) ? ((((v.ops[2].fbPrev1 + v.ops[2].fbPrev2) >> 1) * 13) >> (15 - v.feedback)) : 0;
+                int32_t fbMod = (v.feedback > 0) ? ((((v.ops[2].fbPrev1 + v.ops[2].fbPrev2) >> 1) * 13) >> (19 - v.feedback)) : 0;
                 o6 = lookupSinExp((opPhase10[0] + static_cast<uint32_t>(fbMod)) & 0x3FFu, opAtten[0]);
                 o5 = evalOp(1, o6); o4 = evalOp(2, o5);
                 v.ops[2].fbPrev2 = v.ops[2].fbPrev1; v.ops[2].fbPrev1 = o4;
@@ -839,7 +839,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 carrierSum = o1 + o3 + o5;
                 break;
             case 5: { // Alg 6: [6->5(fb->6)] + [4->3] + [2->1]
-                int32_t fbMod = (v.feedback > 0) ? ((((v.ops[1].fbPrev1 + v.ops[1].fbPrev2) >> 1) * 13) >> (15 - v.feedback)) : 0;
+                int32_t fbMod = (v.feedback > 0) ? ((((v.ops[1].fbPrev1 + v.ops[1].fbPrev2) >> 1) * 13) >> (19 - v.feedback)) : 0;
                 o6 = lookupSinExp((opPhase10[0] + static_cast<uint32_t>(fbMod)) & 0x3FFu, opAtten[0]);
                 o5 = evalOp(1, o6);
                 v.ops[1].fbPrev2 = v.ops[1].fbPrev1; v.ops[1].fbPrev1 = o5;
@@ -1002,7 +1002,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
             // 26..28: 3 carriers; 29..30: 4 carriers; 31: 5 carriers; 32: 6 carriers
             1.0/46000.0, 1.0/46000.0, 1.0/46000.0, 1.0/52000.0, 1.0/52000.0, 1.0/58000.0, 1.0/64000.0
         };
-        double voiceOut = static_cast<double>(carrierSum) * kAlgNorm[v.algorithm & 31];
+        double voiceOut = static_cast<double>(carrierSum) * (kAlgNorm[v.algorithm & 31] * 0.0625);
         tgSum[tgIdx] += voiceOut;
     }
 
