@@ -177,8 +177,8 @@ void CompanionDataRom::buildCleanRoom() {
         write16(0x0800 + f * 2, val);
     }
 
-    // 9. $6A00: Yamaha DX7/TX802 Output Level & EG Level Attenuation Table (100 bytes: 0..127)
-    // Exact Yamaha DX7 level curve inverted to attenuation (0 = loudest @ OL=99, 127 = silent @ OL=0)
+    // 9. $6A00: DX7/TX802 Output Level & EG Level Attenuation Table (100 bytes: 0..127)
+    // Exact DX7 level curve inverted to attenuation (0 = loudest @ OL=99, 127 = silent @ OL=0)
     static constexpr uint8_t dx7OutLvl[20] = {
         0, 5, 9, 13, 17, 20, 23, 25, 27, 29,
         31, 33, 35, 37, 39, 41, 42, 43, 45, 46
@@ -396,7 +396,7 @@ void CompanionDataRom::buildCleanRoom() {
     };
 
     // Key TX802 LCD Screen Templates (2 x 40 = 80 chars, aligned to firmware column writes)
-    setTemplate(99, "            YAMAHA  TX802               " "       FM TONE GENERATOR  V1.5          ");
+    setTemplate(99, "            OPENAM  TX802               " "       FM TONE GENERATOR  V1.5          ");
     setTemplate(1,  "SYSTEM SETUP                            " "1:MIDI 2:Ctl 3:Pgm 4:MTr 5:Prt 6:Tne 7:B");
     setTemplate(2,  "SYSTEM SETUP  <MIDI>                    " "                                        ");
     setTemplate(4,  "SYSTEM SETUP  <MIDI Control>            " "                                        ");
@@ -449,7 +449,7 @@ void CompanionDataRom::buildCleanRoom() {
     constexpr size_t B11 = 0x2000;
 
     // 1. $6000 (11 x 46 bytes = 23 intervals/scale) & $6200 (11 x 24 bytes = 12 key starts/scale)
-    // Exact 11 Yamaha TX802 Preset Microtuning Scales in cents relative to C:
+    // Exact 11 TX802 Preset Microtuning Scales in cents relative to C:
     static constexpr double scaleCents[11][12] = {
         // 0: Equal Temperament
         {0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100},

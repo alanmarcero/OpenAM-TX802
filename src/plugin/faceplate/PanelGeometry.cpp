@@ -89,7 +89,7 @@ MilliRect silkMm(SilkId id) {
         case SilkId::EarLeft: return { 0.0f, 0.0f, 20.0f, 88.9f };
         case SilkId::EarRight: return { 460.0f, 0.0f, 20.0f, 88.9f };
         case SilkId::Chassis: return { 20.0f, 0.0f, 440.0f, 88.9f };
-        case SilkId::Yamaha: return { 26.0f, 8.0f, 64.0f, 6.0f };
+        case SilkId::Brand: return { 26.0f, 8.0f, 64.0f, 6.0f };
         case SilkId::Model: return { 26.0f, 16.0f, 70.0f, 11.0f };
         case SilkId::Subtitle: return { 26.0f, 29.0f, 72.0f, 5.0f };
         case SilkId::PowerCap: return { 30.0f, 42.0f, 16.0f, 14.0f };

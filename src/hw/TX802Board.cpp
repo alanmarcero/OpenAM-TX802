@@ -76,7 +76,7 @@ void TX802Board::setClockScale(double pct) {
 
 bool TX802Board::loadVirtualCartridge(const std::vector<uint8_t>& data) {
     virtualCart_.fill(0);
-    // 4104-byte Yamaha DX7/TX802 32-voice VMEM SysEx (F0 43 00 09 20 00 <4096 bytes> <csum> F7)
+    // 4104-byte DX7/TX802 32-voice VMEM SysEx (F0 43 00 09 20 00 <4096 bytes> <csum> F7)
     if (data.size() >= 4104 && data[0] == 0xF0 && data[1] == 0x43 && data[3] == 0x09) {
         std::memcpy(virtualCart_.data(), data.data() + 6, 4096);
         virtualCartCount_ = 32;
@@ -686,7 +686,7 @@ bool TX802Board::exportSingleVoiceSysex(int tg0to7, std::vector<uint8_t>& out) c
 
     out.clear();
     out.reserve(163);
-    // Yamaha DX7/TX802 VCED 1-voice dump header: F0 43 00 00 01 1B (155 bytes) <checksum> F7
+    // DX7/TX802 VCED 1-voice dump header: F0 43 00 00 01 1B (155 bytes) <checksum> F7
     out.push_back(0xF0);
     out.push_back(0x43);
     out.push_back(0x00);

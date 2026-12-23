@@ -14,7 +14,7 @@
 
 namespace tx802 {
 
-// All 32 hardware front-panel buttons on the Yamaha TX802
+// All 32 hardware front-panel buttons on the TX802
 enum class PanelKey : uint8_t {
     // Keypad (Row 0 & Row 1, logical $00..$0F)
     Key0 = 0, Key1, Key2, Key3, Key4, Key5, Key6, Key7,
@@ -27,7 +27,7 @@ enum class PanelKey : uint8_t {
     Count = 32
 };
 
-// Complete Yamaha TX802 hardware motherboard emulator.
+// Complete TX802 hardware motherboard emulator.
 // Executes the real XB224 Master OS ROM (IC6 27C256) on HD63B03Y @ 2.0 MHz,
 // wired to 24 KB battery-backed SRAM (IC7-IC9), 32 KB Companion Data ROM,
 // 2x40 HD44780 LCD, 32-key front panel matrix, SCI MIDI UART, $1C00/$1E00
@@ -69,7 +69,7 @@ public:
     // Initialize 24 KB SRAM with factory Performances, Voices, System Setup, and Microtunings
     void initializeFactorySram();
 
-    // Power-on reset (optionally hold 8+9 to boot into Yamaha TEST V1.5 service diagnostics)
+    // Power-on reset (optionally hold 8+9 to boot into TEST V1.5 service diagnostics)
     void powerOn(bool holdDiag89 = false);
 
     // Advance CPU + audio in lockstep for `numSamples` stereo frames at `sampleRate`
@@ -105,7 +105,7 @@ public:
     std::vector<uint8_t> saveLiveEditBuffer() const;
     bool loadLiveEditBuffer(const std::vector<uint8_t>& buf);
 
-    // Export active TG's live 6-op voice as a spec-compliant 163-byte Yamaha DX7/TX802 VCED SysEx
+    // Export active TG's live 6-op voice as a spec-compliant 163-byte DX7/TX802 VCED SysEx
     bool exportSingleVoiceSysex(int tg0to7, std::vector<uint8_t>& out) const;
 
     // Interactive 6-Op FM voice editor mutations (writes active TG SRAM edit buffer + syncs OPS2 immediately)

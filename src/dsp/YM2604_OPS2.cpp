@@ -20,13 +20,13 @@ void YM2604_OPS2::initTables() {
     static std::once_flag once;
     std::call_once(once, [] {
         constexpr double kPi = 3.14159265358979323846;
-        // Exact Yamaha 256-entry quarter-wave logsin table (256 counts = 6 dB = 1 bit shift)
+        // Exact 256-entry quarter-wave logsin table (256 counts = 6 dB = 1 bit shift)
         for (int i = 0; i < 256; ++i) {
             double s = std::sin(((i + 0.5) / 256.0) * (kPi * 0.5));
             double logVal = -std::log2(s) * 256.0;
             sLogSin_[i] = static_cast<uint16_t>(std::round(logVal));
         }
-        // Exact Yamaha 256-entry exp table: round((2^((255-i)/256) - 1) * 1024) -> 11-bit mantissa [1024..2047]
+        // Exact 256-entry exp table: round((2^((255-i)/256) - 1) * 1024) -> 11-bit mantissa [1024..2047]
         for (int i = 0; i < 256; ++i) {
             double e = std::pow(2.0, (255 - i) / 256.0) * 1024.0;
             sExpTable_[i] = static_cast<uint16_t>(std::round(e));
@@ -692,7 +692,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 rate = std::clamp(rate, 0, 63);
 
                 if (opS.envAtten > targetAtten) {
-                    // Rising (decreasing attenuation) — Authentic Yamaha YM3609/DX7 silicon behavior:
+                    // Rising (decreasing attenuation) — Authentic YM3609/DX7 silicon behavior:
                     // 1) Immediate jump from silence (< -55.8 dB / atten > 2380) to 2380 so slow pads don't wait in dead silence
                     // 2) Convex exponential attack curve matching hardware DX7/TX802 timings across R1=0..99
                     if (rate >= 63) {
@@ -733,7 +733,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
 
             // Combine EG attenuation + per-voice note attenuation ($75: 0x04..0xFF -> 0..4096) + AMS LFO + EG Bias
             int32_t noteAtten12 = (opS.noteAtten >= 0xFE) ? 4096 : std::max(0, static_cast<int32_t>(opS.noteAtten) - 4) * 16;
-            // Authentic Yamaha exponential AMS depth table (AMS=1: ~5dB, AMS=2: ~11dB, AMS=3: ~25dB, up to AMS=7)
+            // Authentic exponential AMS depth table (AMS=1: ~5dB, AMS=2: ~11dB, AMS=3: ~25dB, up to AMS=7)
             static constexpr double kAmsScale[8] = {0.0, 220.0, 480.0, 1050.0, 1450.0, 1900.0, 2400.0, 3000.0};
             int32_t amsAtten12 = 0;
             if (opP.ams > 0) {
@@ -754,7 +754,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
                 // Fixed-frequency mode
                 opPWord = static_cast<double>(opP.freqWord & 0xFFFE) + static_cast<double>(opP.detune) * 2.0;
             } else {
-                // Ratio mode + authentic Yamaha operator detune (cents + subtle constant-Hz beating)
+                // Ratio mode + authentic operator detune (cents + subtle constant-Hz beating)
                 opPWord = basePitch + static_cast<double>(opP.freqWord) + static_cast<double>(opP.detune) * 4.2;
                 detuneHzInc = static_cast<double>(opP.detune) * (0.14 * 16777216.0 / NATIVE_RATE);
             }

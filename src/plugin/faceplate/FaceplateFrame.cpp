@@ -38,7 +38,7 @@ void drawSilkLine(juce::Graphics& g, SilkId id, juce::Colour colour, float size,
 void drawPanelSilk(juce::Graphics& g) {
     const auto white = juce::Colour(kSilkWhite);
     const auto red = juce::Colour(kSilkRed);
-    drawSilkLine(g, SilkId::Yamaha, white, 13.0f, false, 0.06f);
+    drawSilkLine(g, SilkId::Brand, white, 13.0f, false, 0.06f);
     drawSilkLine(g, SilkId::Model, red, 27.0f, true, 0.01f, 1.15f);
     drawSilkLine(g, SilkId::Subtitle, white, 10.0f, false, 0.08f);
     drawSilkLine(g, SilkId::PowerLabel, white, 9.0f, false, 0.14f);

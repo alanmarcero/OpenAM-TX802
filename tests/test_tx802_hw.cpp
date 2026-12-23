@@ -352,7 +352,7 @@ int main(int argc, char** argv) {
     }
 
     // [2/6] Boot real XB224 ROM in normal Performance mode
-    std::cout << "[2/6] Booting real Yamaha TX802 XB224 v1.5 ROM...\n";
+    std::cout << "[2/6] Booting real TX802 XB224 v1.5 ROM...\n";
     TX802Board board;
     if (!board.loadProgramRom(romBytes)) {
         std::cerr << "  FAIL: loadProgramRom rejected ROM!\n";
@@ -384,7 +384,7 @@ int main(int argc, char** argv) {
     }
     std::cout << "  PASS (Real firmware booted cleanly, LCD active, Sub-CPU initialized, Mix I/II routed)\n";
 
-    // [3/6] Test Yamaha 8+9 Hardware Service Diagnostics & TEST-01 RAM (IC7, IC8, IC9)
+    // [3/6] Test 8+9 Hardware Service Diagnostics & TEST-01 RAM (IC7, IC8, IC9)
     std::cout << "[3/6] Testing Hardware Diagnostics (hold 8+9 on boot -> TEST V1.5 & TEST-01 RAM)...\n";
     TX802Board diagBoard;
     diagBoard.loadProgramRom(romBytes);

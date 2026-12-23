@@ -20,7 +20,7 @@ enum class SilkId {
     EarLeft,
     EarRight,
     Chassis,
-    Yamaha,
+    Brand,
     Model,
     Subtitle,
     PowerCap,

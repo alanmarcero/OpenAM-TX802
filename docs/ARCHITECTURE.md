@@ -1,8 +1,8 @@
 # OpenAM TX802 Hardware Architecture
 
-This document summarizes the hardware architecture reverse-engineered directly from the **Yamaha TX802 Master OS ROM (`XB224` v1.5, IC6 27C256)** and implemented in `OpenAM-TX802`.
+This document summarizes the hardware architecture reverse-engineered directly from the **TX802 Master OS ROM (`XB224` v1.5, IC6 27C256)** and implemented in `OpenAM-TX802`.
 
-## 1. Master CPU — Hitachi HD63B03Y (2.0 MHz E-Clock)
+## 1. Master CPU — HD63B03Y (2.0 MHz E-Clock)
 
 - **Reset Vector (`$FFFE`):** `$8000`
 - **Timer 1 OCF1 (`$FFF4`):** `$80A0` — `OCR1` advances by `$07D0` (`2000` E-cycles = exact **1.000 ms** tick)
@@ -45,4 +45,4 @@ This document summarizes the hardware architecture reverse-engineered directly f
 - Verified constants from `XB224`:
   - Fixed 1.000 Hz = `$16AC` (`+ $3526` per decade = $\log_2(10)\cdot 4096$)
   - Ratio 1.00 base offset = `$232C`, Master Tune center (`$40`) = `$1558`, A4 (MIDI 69) note pitch = `$6AA8` -> sum = `$A32C` = **440.0 Hz**
-- Output stage: 256-entry Yamaha quarter-wave `logsin` and `exp` lookup tables -> per-TG **Burr-Brown PCM54HP** 16-bit integer DAC quantization -> `$1C00/$1E00` stereo Mix Bus I/II crossbar -> 4-point Hermite resampler to host sample rate.
+- Output stage: 256-entry quarter-wave `logsin` and `exp` lookup tables -> per-TG **PCM54HP** 16-bit integer DAC quantization -> `$1C00/$1E00` stereo Mix Bus I/II crossbar -> 4-point Hermite resampler to host sample rate.

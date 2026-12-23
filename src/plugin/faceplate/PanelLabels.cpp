@@ -62,7 +62,7 @@ juce::String tertiary(PanelKey key) { return linesFor(key).tertiary; }
 
 juce::String silkText(SilkId id) {
     switch (id) {
-        case SilkId::Yamaha: return "YAMAHA";
+        case SilkId::Brand: return "OPENAM";
         case SilkId::Model: return "TX802";
         case SilkId::Subtitle: return "FM TONE GENERATOR";
         case SilkId::PowerLabel: return "POWER";
@@ -112,8 +112,8 @@ juce::String validateLabels() {
         return "PERF is not the factory key top";
     if (silkText(SilkId::Model) != "TX802")
         return "model silk";
-    if (silkText(SilkId::Yamaha) != "YAMAHA")
-        return "yamaha silk";
+    if (silkText(SilkId::Brand) != "OPENAM")
+        return "brand silk";
     return {};
 }
 
