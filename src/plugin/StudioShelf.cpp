@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "StudioShelf.h"
 #include "faceplate/PanelGeometry.h"
 

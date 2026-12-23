@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "AlgorithmDisplay.h"
 #include <array>
 #include <cmath>

@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.22)
 
+if(APPLE)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+endif()
+
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" TX802_VERSION LIMIT_COUNT 1)
 string(STRIP "${TX802_VERSION}" TX802_VERSION)
 if(NOT TX802_VERSION)
@@ -7,6 +11,12 @@ if(NOT TX802_VERSION)
 endif()
 
 project(OpenAM_TX802 VERSION ${TX802_VERSION} LANGUAGES C CXX)
+
+if(MSVC)
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/Zc:lambda>)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    link_libraries(atomic)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
