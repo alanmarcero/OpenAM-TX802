@@ -25,6 +25,10 @@ On startup, OpenAM-TX802 automatically searches:
 
 You can also click **LOAD ROM / SYX** or drag and drop a `.bin`, `.zip`, or DX7/TX802 `.syx` file directly onto the window.
 
+## Bundled patch banks
+
+OpenAM-TX802 bundles **`Alan M Bank A`** (`presets/Alan_M_TX802_Bank_A.syx`, 64 6-operator FM voices translated from Alan Marcero's Slim Phatty, NL2X, SH-01A, JP-08, and Prophet '08 banks) as the default startup bank while keeping all 128 Companion/hardware ROM voices and 64 Performances selectable in the Patch Browser.
+
 ## Emulated hardware architecture
 
 | Subsystem | Emulated hardware | Implementation details |
