@@ -63,7 +63,7 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     styleToolBtn(loadRomBtn_, 0xFF1E2930, 0xFF56C2F0, "Load TX802 XB224 ROM (.bin / .zip), IC7/IC10 Data ROM, or DX7/TX802 SysEx (.syx)");
     styleToolBtn(testChordBtn_, 0xFF1B2B26, 0xFF3CE0AC, "Audition a 4-note Cmaj7 chord through the TX802 MIDI UART");
     styleToolBtn(panicBtn_, 0xFF2D1E22, 0xFFF05A68, "MIDI Panic: All Sound Off on Ch 1-16 & release any latched keys");
-    styleToolBtn(diagBtn_, 0xFF2C241B, 0xFFF0A842, "Boot Yamaha TX802 holding 8+9 into TEST V1.5 17-JUN-88 hardware diagnostics");
+    styleToolBtn(diagBtn_, 0xFF2C241B, 0xFFF0A842, "Boot TX802 holding 8+9 into TEST V1.5 17-JUN-88 hardware diagnostics");
     styleToolBtn(rebootBtn_, 0xFF22282C, 0xFF9EB0BA, "Power-cycle reset of the emulated HD63B03Y motherboard");
     styleToolBtn(clearLatchBtn_, 0xFF362A18, 0xFFFFC252, "Release all right-click latched hardware keys");
     styleToolBtn(fmEditBtn_, 0xFF172C28, 0xFF42F0BE, "Open Interactive 6-Operator FM Voice, Operator Copy/Swap & TG Trim Editor");
@@ -86,7 +86,7 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     clearLatchBtn_.setVisible(false);
 
     dacToggle_.setTitle("PCM54HP 16-Bit DAC");
-    dacToggle_.setTooltip("Toggle authentic Burr-Brown PCM54HP 16-bit integer DAC quantization vs 32-bit clean output (right-click for Lock/CC)");
+    dacToggle_.setTooltip("Toggle authentic PCM54HP 16-bit integer DAC quantization vs 32-bit clean output (right-click for Lock/CC)");
     dacToggle_.setWantsKeyboardFocus(false);
     dacToggle_.addMouseListener(this, false);
     addAndMakeVisible(dacToggle_);

@@ -22,7 +22,7 @@ struct PackedVoiceSpec {
     const char* name; // 10 chars
 };
 
-// Pack a 6-op FM voice into the exact 128-byte Yamaha DX7II/TX802 packed voice format
+// Pack a 6-op FM voice into the exact 128-byte DX7II/TX802 packed voice format
 std::array<uint8_t, 128> packVoice128(const PackedVoiceSpec& v);
 
 // Fill 8192-byte Bank A (64 voices, $12:$6000-$7FFF) or Bank B (64 voices, $13:$6000-$7FFF)

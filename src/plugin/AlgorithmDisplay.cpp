@@ -27,7 +27,7 @@ struct AlgLayout {
     uint8_t carrierMask; // bit (op-1) = 1 if carrier (bit 0 = OP1 .. bit 5 = OP6)
 };
 
-// Visually balanced grid layouts for all 32 Yamaha DX7/TX802 FM algorithms
+// Visually balanced grid layouts for all 32 DX7/TX802 FM algorithms
 static AlgLayout getAlgorithmLayout(int alg0to31) {
     switch (alg0to31 & 31) {
         case 0:  return {{{{1,1,3},{2,1,2},{3,3,3},{4,3,2},{5,3,1},{6,3,0}}}, 4, {{{2,1},{6,5},{5,4},{4,3}}}, 6, 6, 0x05};

@@ -9,7 +9,7 @@ build-*/
 *.obj
 .DS_Store
 Thumbs.db
-# Never commit proprietary Yamaha ROM dumps
+# Never commit proprietary ROM dumps
 *.bin
 *.rom
 *.epm

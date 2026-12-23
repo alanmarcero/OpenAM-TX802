@@ -72,7 +72,7 @@ PackedVoiceSpec vEPiano(const char* name, int tineRatio, int tineOL, int bodyOL,
     // OP6->OP5: sparkling metallic tine transient (fast decay into pure glass tail)
     v.op[0] = op(99, 72, 46, 62, 99, 72, 0, 0, tineOL, tineRatio, 0, 7 + det, 6, 4, 0, 39, 0, 32, 0, 0);
     v.op[1] = op(99, 54, 34, 58, 99, 82, 0, 0, 82, 1, 0, 7 - det, 2, 3, ams, 39, 0, 18, 0, 0);
-    // OP4->OP3: warm Rhodes bark body
+    // OP4->OP3: warm tine bark body
     v.op[2] = op(99, 58, 36, 56, 99, 76, 20, 0, bodyOL, bodyRatio, 0, 7 + 1, 5, 2, 0, 39, 0, 26, 0, 0);
     v.op[3] = op(99, decay, 28, 56, 99, 90, 0, 0, 98, 1, 0, 7 - 1, 1, 2, ams);
     // OP2->OP1: harmonic fundamental + bell shimmer
@@ -81,8 +81,8 @@ PackedVoiceSpec vEPiano(const char* name, int tineRatio, int tineOL, int bodyOL,
     return v;
 }
 
-// 2. Wurlitzer Reed / Electric Clavi-EP (Alg 14: [(6+5)->4->3] + [2->1])
-PackedVoiceSpec vWurliReed(const char* name, int barkOL, int reedRatio, int tremAmd, int tremSpd, int decay) {
+// 2. 200A Reed / Electric Clavi-EP (Alg 14: [(6+5)->4->3] + [2->1])
+PackedVoiceSpec vReedEp(const char* name, int barkOL, int reedRatio, int tremAmd, int tremSpd, int decay) {
     auto v = makeVoice(name, 14, 5, tremSpd, 0, 0, tremAmd, 2, 4);
     int ams = tremAmd > 0 ? 3 : 0;
     v.op[0] = op(99, 78, 50, 68, 99, 62, 0, 0, barkOL, reedRatio, 0, 8, 6, 3);
@@ -158,8 +158,8 @@ PackedVoiceSpec vFretlessBass(const char* name, int mwahOL, int pitchScoop) {
     return v;
 }
 
-PackedVoiceSpec vAcidMoogBass(const char* name, int alg, int fb, int rezOL, int rezRatio, int sweepR2) {
-    // Alg 1 / Alg 18: cascading FM filter-resonance sweep (squelchy 303/Minimoog bite!)
+PackedVoiceSpec vAcidLadderBass(const char* name, int alg, int fb, int rezOL, int rezRatio, int sweepR2) {
+    // Alg 1 / Alg 18: cascading FM filter-resonance sweep (squelchy 303/Model D bite!)
     auto v = makeVoice(name, alg, fb, 32, 0, 0, 0, 2, 4, 12);
     v.op[0] = op(99, sweepR2, 54, 78, 99, 86, 52, 0, rezOL, rezRatio, 0, 8, 4, 2);
     v.op[1] = op(99, sweepR2 - 4, 50, 76, 99, 92, 66, 0, 94, 1, 0, 6, 3, 2);
@@ -230,7 +230,7 @@ PackedVoiceSpec vMallet(const char* name, int alg, int knockRatio, int knockFine
     return v;
 }
 
-// 9. Organs: Hammond Drawbar B3, Jazz Perc, Pipe/Cathedral, House Stab, Gospel Leslie, Combo Vox/Farfisa, Accordion
+// 9. Organs: Drawbar B3, Jazz Perc, Pipe/Cathedral, House Stab, Gospel Rotary, Combo 60s, Accordion
 PackedVoiceSpec vOrganDrawbar(const char* name, int alg, int fb,
                               int fc6, int ol6, int fc5, int ol5, int fc4, int ol4,
                               int fc3, int ol3, int fc2, int ol2, int fc1, int ol1,
@@ -240,7 +240,7 @@ PackedVoiceSpec vOrganDrawbar(const char* name, int alg, int fb,
     int ams = rotAmd > 0 ? 2 : 0;
     v.op[0] = op(99, 99, 99, 80, 99, 99, 99, 0, ol6, fc6, 0, 9, 0, 1, ams);
     if (percOp5) {
-        // Authentic Hammond 2nd/3rd harmonic percussion ping (snaps to 0!)
+        // Authentic drawbar 2nd/3rd harmonic percussion ping (snaps to 0!)
         v.op[1] = op(99, 84, 72, 82, 99, 0, 0, 0, ol5, fc5, 0, 7, 1, 2, 0);
     } else {
         v.op[1] = op(99, 99, 99, 80, 99, 99, 99, 0, ol5, fc5, 0, 5, 0, 1, ams);
@@ -295,7 +295,7 @@ PackedVoiceSpec vChoirWind(const char* name, int alg, int fb, int atk, int breat
     return v;
 }
 
-// 13. True FM Percussion & Sci-Fi FX (Kick, Snare, Simmons Tom, Space Zap!)
+// 13. True FM Percussion & Sci-Fi FX (Kick, Snare, Synth Tom, Space Zap!)
 PackedVoiceSpec vFmKick(const char* name) {
     // Alg 5: booming sub sine body + punchy beater click + massive Pitch EG drop (+3 octaves -> fundamental!)
     auto v = makeVoice(name, 5, 6, 30, 0, 0, 0, 2, 4, 12);
@@ -323,7 +323,7 @@ PackedVoiceSpec vFmSnare(const char* name) {
 }
 
 PackedVoiceSpec vSynthTom(const char* name) {
-    // Alg 5: classic 80s Simmons/DX7 laser-tom downward pitch sweep!
+    // Alg 5: classic 80s DX7 laser-tom downward pitch sweep!
     auto v = makeVoice(name, 5, 6, 32, 0, 0, 0, 2, 4);
     v.op[0] = op(99, 86, 68, 76, 99, 15, 0, 0, 92, 3, 41, 9, 4, 2);
     v.op[1] = op(99, 64, 50, 68, 99, 55, 0, 0, 92, 1, 0,  7, 2, 1);
@@ -408,9 +408,9 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
         // A01..A08: Electric Pianos & Acoustic Keys (radically distinct topologies!)
         v[0]  = vEPiano   ("E.PIANO 1 ", 14, 80, 74, 1, 44, 2,  0, 34); // Classic DX7 ROM 1A E.Piano 1
         v[1]  = vEPiano   ("CRYSTAL EP", 14, 89, 70, 2, 38, 4,  0, 38); // Bright glassy chime EP
-        v[2]  = vEPiano   ("WARM RHODE", 3,  74, 84, 1, 48, 2, 68, 44); // Suitcase Rhodes w/ warm tremolo!
+        v[2]  = vEPiano   ("SUITCASE  ", 3,  74, 84, 1, 48, 2, 68, 44); // Suitcase tine EP w/ warm tremolo!
         v[3]  = vEPiano   ("DYNO TINE ", 7,  88, 76, 1, 40, 3,  0, 32); // LA Studio Dyno-My-Piano bell tine
-        v[4]  = vWurliReed("WURLI REED", 88, 3,  78, 50, 52);           // Barking Wurlitzer 200A w/ 5.5Hz tremolo!
+        v[4]  = vReedEp   ("200A REED ", 88, 3,  78, 50, 52);           // Barking 200A reed EP w/ 5.5Hz tremolo!
         v[5]  = vFmPiano  ("FM GRAND  ", 86, 84, 2,  46, 3);            // Acoustic FM Concert Grand (Alg 3)
         v[6]  = vFmPiano  ("HONKY PNO ", 92, 90, 6,  52, 22);           // Wide detuned Saloon Honky-Tonk (Alg 22)
         v[7]  = vEPiano   ("BALLAD EP ", 11, 82, 72, 1, 34, 4, 34, 30); // Long shimmering ballad tine EP
@@ -418,16 +418,16 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
         // A09..A16: Iconic FM Basses (6 different algorithms & distinct characters!)
         v[8]  = vSolidLatelyBass("SOLID BASS", 16, 6, 90, 72, 2, 1, 84, 72); // Punchy Solid Bass (Alg 16)
         v[9]  = vSolidLatelyBass("LATELY BS ", 16, 7, 94, 76, 3, 2, 86, 64); // Aggressive Lately FM Bass (Alg 16)
-        v[10] = vAcidMoogBass   ("SYNTH BASS",  1, 7, 94, 1, 68);            // Fat Minimoog-style FM saw bass (Alg 1)
+        v[10] = vAcidLadderBass ("SYNTH BASS",  1, 7, 94, 1, 68);            // Fat Model D-style FM saw bass (Alg 1)
         v[11] = vSlapBass       ("SLAP FM BS", 94, 3);                       // Explosive thumb-slap FM bass (Alg 7)
         v[12] = vSub808Bass     ("SUB FM BS ", 84, 22, 46);                  // Deep 808 sub-octave thump (Alg 31)
         v[13] = vSolidLatelyBass("HOUSE BASS", 18, 6, 92, 80, 3, 4, 78, 48); // Hollow woody 90s House Bass (Alg 18)
         v[14] = vFretlessBass   ("FRETLESS  ", 88, 4);                       // Singing vocal mwah Fretless (Alg 10)
-        v[15] = vAcidMoogBass   ("ACID FM BS", 17, 7, 98, 2, 74);            // Squelchy resonant 303 Acid FM (Alg 17)
+        v[15] = vAcidLadderBass ("ACID FM BS", 17, 7, 98, 2, 74);            // Squelchy resonant 303 Acid FM (Alg 17)
 
         // A17..A24: Blazing FM Brass & Analog Polysynths (Algs 22, 18, 2, 7, 1, 10, 19, 5)
         v[16] = vBrassDX("BRASS 1   ", 22, 7, 70, 94, 3, 2, 66); // Classic DX7 ROM 1A Brass 1 (Alg 22)
-        v[17] = vBrassDX("ANALOG BRS", 18, 7, 64, 96, 4, 2, 62); // Massive Oberheim/Prophet saw brass (Alg 18)
+        v[17] = vBrassDX("ANALOG BRS", 18, 7, 64, 96, 4, 2, 62); // Massive analog saw brass (Alg 18)
         v[18] = vBrassDX("HORN SECT ",  2, 5, 58, 88, 3, 1, 58); // Orchestral horn section (Alg 2)
         v[19] = vBrassDX("SYNTH BRAS",  7, 7, 78, 96, 5, 2, 64); // 80s Jump poly synth brass (Alg 7)
         v[20] = vBrassDX("TRUMPET FM",  1, 6, 82, 92, 1, 3, 72); // Biting solo trumpet w/ lip slur (Alg 1)
@@ -438,7 +438,7 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
         // A25..A32: Lush Bowed Strings, Cinema Sweep Pads & Dark Drones (real YM3609 attacks!)
         v[24] = vStringsPad("STRINGS 1 ",  2, 7, 50, 46, 52, 90, 1, 4, 38, 12, 0); // Symphonic bowed strings
         v[25] = vStringsPad("ENSEMBLE  ", 21, 6, 48, 44, 48, 88, 2, 5, 42, 14, 0); // Lush 4-carrier orchestra
-        v[26] = vStringsPad("WARM PAD  ",  5, 4, 44, 40, 42, 80, 1, 4, 30, 10, 0); // Velvety Juno warm pad
+        v[26] = vStringsPad("WARM PAD  ",  5, 4, 44, 40, 42, 80, 1, 4, 30, 10, 0); // Velvety analog warm pad
         v[27] = vStringsPad("SWEEP PAD ",  1, 7, 48, 34, 44, 96, 2, 5, 28,  8, 0); // Dramatic rising FM filter sweep!
         v[28] = vStringsPad("GLASS PAD ", 19, 5, 46, 42, 42, 88, 5, 5, 34, 12, 0); // Shimmering icy glass wash
         v[29] = vStringsPad("SOLINA FM ", 25, 6, 56, 54, 54, 90, 2, 6, 52, 18, 0); // Classic 70s string-machine chorus!
@@ -455,13 +455,13 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
         v[38] = vMallet   ("STEEL DRUM", 20, 2, 41, 90, 56,  0, 36, 4);            // Caribbean calypso steel pan
         v[39] = vBellChime("CHIME BELL", 23, 4, 13, 33,  7, 71, 32, 92, 3);        // Shimmering wind chimes
 
-        // A41..A48: Organs (Drawbar B3, Jazz Perc, Pipe, House, Gospel Leslie, Combo, Reed, Cathedral)
+        // A41..A48: Organs (Drawbar B3, Jazz Perc, Pipe, House, Gospel Rotary, Combo, Reed, Cathedral)
         v[40] = vOrganDrawbar("FULL ORGAN", 32, 3,  8, 86, 6, 84, 4, 90, 3, 88, 2, 94, 1, 98, 0, 48,  8,  0);
         v[41] = vOrganDrawbar("JAZZ ORG 1", 31, 4,  6, 86, 3, 96, 4, 82, 2, 92, 1, 98, 0, 92, 1, 56, 12, 36); // Percussive 888 B3!
         v[42] = vOrganDrawbar("PIPE ORGAN", 24, 5,  4, 86, 8, 88, 4, 92, 2, 96, 1, 98, 0, 96, 0, 22,  3,  0); // 16'+8'+4' Cathedral Pipe!
         v[43] = vOrganDrawbar("HOUSE ORG ", 32, 4,  4, 88, 3, 96, 2, 94, 1, 98, 0, 86, 1, 94, 1, 42,  6,  0); // Snappy 90s House Organ!
-        v[44] = vOrganDrawbar("GOSPEL ORG", 29, 7,  2, 92, 4, 90, 3, 92, 2, 94, 1, 98, 0, 94, 0, 62, 16, 68); // Overdriven fast-Leslie B3!
-        v[45] = vOrganDrawbar("COMBO ORG ", 28, 7,  1, 92, 2, 92, 3, 90, 4, 94, 2, 92, 1, 96, 0, 50, 14,  0); // Biting 60s Vox/Farfisa combo
+        v[44] = vOrganDrawbar("GOSPEL ORG", 29, 7,  2, 92, 4, 90, 3, 92, 2, 94, 1, 98, 0, 94, 0, 62, 16, 68); // Overdriven fast-rotary B3!
+        v[45] = vOrganDrawbar("COMBO ORG ", 28, 7,  1, 92, 2, 92, 3, 90, 4, 94, 2, 92, 1, 96, 0, 50, 14,  0); // Biting 60s transistor combo
         v[46] = vOrganDrawbar("REED ORGAN", 14, 6,  3, 86, 2, 88, 1, 90, 1, 96, 2, 86, 1, 98, 0, 34,  6,  0); // Warm breathing harmonium
         v[47] = vOrganDrawbar("CATHEDRAL ", 25, 6,  2, 90, 6, 88, 4, 92, 2, 94, 1, 98, 0, 98, 0, 18,  2,  0); // Massive Gothic organ
 
@@ -492,7 +492,7 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
         v[1]  = vEPiano   ("CHORUS EP ", 14, 82, 76, 1, 40, 5, 42, 40);
         v[2]  = vEPiano   ("BELL PIANO",  7, 90, 74, 2, 36, 3,  0, 32);
         v[3]  = vEPiano   ("DREAM TINE", 14, 88, 72, 1, 30, 5, 48, 28);
-        v[4]  = vWurliReed("FUNK CLAV ", 94, 4,  0, 36, 64);
+        v[4]  = vReedEp   ("FUNK CLAV ", 94, 4,  0, 36, 64);
         v[5]  = vFmPiano  ("TACK PIANO", 94, 92, 4, 56, 3);
         v[6]  = vEPiano   ("SOFT TINE ", 11, 74, 72, 1, 38, 2, 54, 38);
         v[7]  = vFmPiano  ("CLUB PIANO", 90, 88, 2, 52, 5);
@@ -501,13 +501,13 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
         v[9]  = vSolidLatelyBass("PUNCH BASS", 16, 7, 96, 78, 2, 3, 82, 58);
         v[10] = vSolidLatelyBass("RUBBER BS ", 18, 6, 92, 70, 3, 1, 86, 66);
         v[11] = vSlapBass       ("DIGI BASS ", 96, 5);
-        v[12] = vAcidMoogBass   ("MOOG FM BS",  1, 7, 96, 1, 64);
+        v[12] = vAcidLadderBass ("LADDER BS ",  1, 7, 96, 1, 64);
         v[13] = vFretlessBass   ("WOOD BASS ", 82, 2);
         v[14] = vSolidLatelyBass("ARP BASS  ", 16, 6, 94, 82, 2, 4, 76, 40);
-        v[15] = vAcidMoogBass   ("TECHNO BS ", 17, 7, 99, 4, 78);
+        v[15] = vAcidLadderBass ("TECHNO BS ", 17, 7, 99, 4, 78);
 
         v[16] = vBrassDX("OBX FM BRS", 18, 7, 68, 96, 5, 2, 62);
-        v[17] = vBrassDX("JUPITER BR", 22, 6, 64, 94, 4, 1, 60);
+        v[17] = vBrassDX("POLY 8 BRS", 22, 6, 64, 94, 4, 1, 60);
         v[18] = vBrassDX("SAXOPHONE ",  1, 6, 74, 92, 1, 4, 68);
         v[19] = vBrassDX("TROMBONE  ",  2, 6, 66, 88, 1, 2, 64);
         v[20] = vBrassDX("BIG BAND  ",  7, 7, 78, 96, 4, 2, 66);
@@ -535,8 +535,8 @@ void generatePresetBank(int bankIndex, uint8_t* dst8192) {
 
         v[40] = vOrganDrawbar("DRAWBAR 88", 32, 3,  0, 0,  0, 0,  4, 82, 3, 88, 2, 94, 1, 98, 0, 48, 10, 24);
         v[41] = vOrganDrawbar("PERC ORG  ", 31, 4,  5, 84, 5, 98, 4, 84, 3, 88, 2, 92, 1, 98, 1, 52, 10,  0);
-        v[42] = vOrganDrawbar("FARFISA FM", 28, 7,  8, 90, 6, 88, 4, 92, 3, 90, 2, 94, 1, 96, 0, 56, 16,  0);
-        v[43] = vOrganDrawbar("VOX CONT  ", 29, 6,  6, 88, 4, 90, 3, 88, 2, 92, 1, 96, 1, 92, 0, 48, 12,  0);
+        v[42] = vOrganDrawbar("COMBO 60S ", 28, 7,  8, 90, 6, 88, 4, 92, 3, 90, 2, 94, 1, 96, 0, 56, 16,  0);
+        v[43] = vOrganDrawbar("TRANSISTOR", 29, 6,  6, 88, 4, 90, 3, 88, 2, 92, 1, 96, 1, 92, 0, 48, 12,  0);
         v[44] = vOrganDrawbar("ACCORDION ", 14, 6,  4, 88, 3, 88, 2, 92, 2, 92, 1, 96, 1, 98, 0, 38,  8,  0);
         v[45] = vOrganDrawbar("HARMONICA ",  1, 6,  5, 88, 4, 86, 3, 90, 2, 92, 1, 96, 1, 98, 0, 46, 14,  0);
         v[46] = vOrganDrawbar("SUB ORGAN ", 32, 3,  4, 82, 2, 88, 2, 86, 1, 94, 0, 96, 0, 98, 0, 34,  6,  0);
@@ -705,7 +705,7 @@ void generateFactoryPerformances(uint8_t* dst5376) {
     constexpr uint8_t B = 192;
 
     // Bank A indices:
-    // Keys   : A+0 E.PIANO 1, A+1 CRYSTAL EP, A+2 WARM RHODE, A+3 DYNO TINE, A+4 WURLI REED, A+5 FM GRAND, A+6 HONKY PNO, A+7 BALLAD EP
+    // Keys   : A+0 E.PIANO 1, A+1 CRYSTAL EP, A+2 SUITCASE, A+3 DYNO TINE, A+4 200A REED, A+5 FM GRAND, A+6 HONKY PNO, A+7 BALLAD EP
     // Basses : A+8 SOLID BASS, A+9 LATELY BS, A+10 SYNTH BASS, A+11 SLAP FM BS, A+12 SUB FM BS, A+13 HOUSE BASS, A+14 FRETLESS, A+15 ACID FM BS
     // Brass  : A+16 BRASS 1, A+17 ANALOG BRS, A+18 HORN SECT, A+19 SYNTH BRAS, A+20 TRUMPET FM, A+21 FRNCH HORN, A+22 STAB BRASS, A+23 WARM BRASS
     // Strings: A+24 STRINGS 1, A+25 ENSEMBLE, A+26 WARM PAD, A+27 SWEEP PAD, A+28 GLASS PAD, A+29 SOLINA FM, A+30 DARK DRONE, A+31 CELLO SECT
@@ -715,11 +715,11 @@ void generateFactoryPerformances(uint8_t* dst5376) {
     // Leads  : A+56 FM LEAD 1, A+57 SYNC LEAD, A+58 SQUARE LD, A+59 FIFTH LEAD, A+60 VOX CHOIR, A+61 BREATH FLT, A+62 PAN FLUTE, A+63 SYNTH OBOE
     // Bank B indices:
     // Keys   : B+0 TX802 EP, B+1 CHORUS EP, B+2 BELL PIANO, B+3 DREAM TINE, B+4 FUNK CLAV, B+5 TACK PIANO, B+6 SOFT TINE, B+7 CLUB PIANO
-    // Basses : B+8 DEEP FM BS, B+9 PUNCH BASS, B+10 RUBBER BS, B+11 DIGI BASS, B+12 MOOG FM BS, B+13 WOOD BASS, B+14 ARP BASS, B+15 TECHNO BS
-    // Brass  : B+16 OBX FM BRS, B+17 JUPITER BR, B+18 SAXOPHONE, B+19 TROMBONE, B+20 BIG BAND, B+21 POLY SAW, B+22 FM POLYSYN, B+23 SOFT FLUGL
+    // Basses : B+8 DEEP FM BS, B+9 PUNCH BASS, B+10 RUBBER BS, B+11 DIGI BASS, B+12 LADDER BS, B+13 WOOD BASS, B+14 ARP BASS, B+15 TECHNO BS
+    // Brass  : B+16 OBX FM BRS, B+17 POLY 8 BRS, B+18 SAXOPHONE, B+19 TROMBONE, B+20 BIG BAND, B+21 POLY SAW, B+22 FM POLYSYN, B+23 SOFT FLUGL
     // Strings: B+24 HEAVEN PAD, B+25 ICE SWEEP, B+26 ANALOG STR, B+27 AMBIENT FM, B+28 NEBULA PAD, B+29 VELVET STR, B+30 CYBER WASH, B+31 SOLO VIOLN
     // Bells  : B+32 GAMELAN, B+33 ICE BELLS, B+34 CELESTA, B+35 XYLOPHONE, B+36 MUSIC BOX, B+37 TEMPLE GNG, B+38 GLASS HARP, B+39 BELL TREE
-    // Organs : B+40 DRAWBAR 88, B+41 PERC ORG, B+42 FARFISA FM, B+43 VOX CONT, B+44 ACCORDION, B+45 HARMONICA, B+46 SUB ORGAN, B+47 THEATRE OR
+    // Organs : B+40 DRAWBAR 88, B+41 PERC ORG, B+42 COMBO 60S, B+43 TRANSISTOR, B+44 ACCORDION, B+45 HARMONICA, B+46 SUB ORGAN, B+47 THEATRE OR
     // Plucks : B+48 JAZZ GTR, B+49 DIST FM GT, B+50 12STR GTR, B+51 LUTE PLUCK, B+52 SHAMISEN, B+53 PLUCK SYN, B+54 PIZZICATO, B+55 CIMBALOM
     // Leads/FX: B+56 SOLO LEAD, B+57 CHIPI LEAD, B+58 ANGEL VOX, B+59 CLARINET, B+60 FM KICK, B+61 FM SNARE, B+62 SYNTH TOM, B+63 SPACE ZAP
 
@@ -734,13 +734,13 @@ void generateFactoryPerformances(uint8_t* dst5376) {
     p[5]  = makeStereoLayer("HEAVEN BELLS & CHOIR", A+33, A+60, 88, 96, 6, 8);        // Crystal Bell + Vox Choir
     p[6]  = make8PartMulti ("8-PART STUDIO MULTI ", {A+0, A+8, A+16, A+24, A+32, A+41, A+48, A+56}, {3, 3, 1, 2, 1, 2, 3, 3});
     p[7]  = makeSplit      ("BASS / E.PIANO SPLIT", A+8,  A+0,  59);                  // Solid Bass (<C3) / E.Piano 1 (>=C3)
-    p[8]  = makeStereoLayer("WURLI TREMOLO REED  ", A+4,  A+2,  96, 92, 6, 8);        // Barking Wurlitzer + Suitcase Rhodes!
+    p[8]  = makeStereoLayer("200A TREMOLO REED   ", A+4,  A+2,  96, 92, 6, 8);        // Barking 200A Reed + Suitcase EP!
     p[9]  = makeStereoLayer("BIG 80S SYNTH BRASS ", A+19, B+16, 95, 95, 3, 11);       // Synth Brass + OBX FM Brass
     p[10] = makeStereoLayer("CATHEDRAL PIPE ORGAN", A+42, A+47, 94, 94, 6, 8);        // Pipe Organ + Gothic Cathedral
     p[11] = makeStereoLayer("GLASS HARP & NEBULA ", B+38, B+28, 90, 94, 6, 8);        // Glass Harp + Nebula Cinema Pad
     p[12] = make16VoicePoly("E.PIANO 1  (16-VOX) ", A+0,  98);                        // Pure 16-voice E.Piano 1
     p[13] = make16VoicePoly("TUBULAR BELLS 16-VOX", A+32, 97);                        // Authentic DX7 Tubular Bells
-    p[14] = makeStereoLayer("JAZZ ORGAN ROTARY B3", A+41, A+44, 95, 92, 6, 8);        // Jazz Perc B3 + Gospel Leslie
+    p[14] = makeStereoLayer("JAZZ ORGAN ROTARY B3", A+41, A+44, 95, 92, 6, 8);        // Jazz Perc B3 + Gospel Rotary
     p[15] = make16VoicePoly("FUNK CLAVINET 16-VOX", A+48, 98);                        // Stevie Wonder D6 Clavinet!
 
     // --- 17..46: Hand-Crafted Stereo Layers — EVERY SINGLE ONE MATCHES ITS EXACT NAME! ---
@@ -752,17 +752,17 @@ void generateFactoryPerformances(uint8_t* dst5376) {
     p[21] = makeStereoLayer("KOTO & SHAKUHACHI   ", A+53, A+61, 95, 94, 6, 8);        // Japanese Koto + Breath Flute!
     p[22] = makeStereoLayer("SYNC LEAD DUO WIDE  ", A+57, B+56, 96, 94, 4, 10);       // Hard-Sync Lead + Solo FM Lead
     p[23] = makeStereoLayer("SOLINA ENSEMBLE WIDE", A+29, B+26, 94, 94, 4, 10);       // Solina String Machine + Analog Str
-    p[24] = makeStereoLayer("WURLI & ORGAN LAYER ", A+4,  B+40, 94, 90, 6, 8);        // Wurlitzer Reed + Drawbar 88 Organ
+    p[24] = makeStereoLayer("REED & ORGAN LAYER  ", A+4,  B+40, 94, 90, 6, 8);        // 200A Reed + Drawbar 88 Organ
     p[25] = makeStereoLayer("STEEL DRUM & KALIMBA", A+38, A+37, 96, 94, 6, 8);        // Calypso Steel Drum + Kalimba
     p[26] = makeStereoLayer("ANGEL VOX & ICE PAD ", B+58, B+25, 94, 90, 5, 9);        // Angel Choir + Ice Sweep Pad
     p[27] = makeStereoLayer("CLAV & BRASS STAB   ", B+4,  A+22, 94, 96, 6, 8);        // Funk Clav + Razor Brass Stab
-    p[28] = makeStereoLayer("GOSPEL ORGAN STEREO ", A+44, A+40, 95, 92, 5, 9);        // Gospel Leslie B3 + Full Organ
+    p[28] = makeStereoLayer("GOSPEL ORGAN STEREO ", A+44, A+40, 95, 92, 5, 9);        // Gospel Rotary B3 + Full Organ
     p[29] = makeStereoLayer("NYLON & 12-STR GTR  ", A+51, B+50, 95, 94, 5, 9);        // Classical Nylon + 12-String Guitar
     p[30] = makeStereoLayer("CELLO & VIOLIN DUO  ", A+31, B+31, 96, 92, 6, 8);        // Cello Section + Solo Violin
     p[31] = makeStereoLayer("FM POLY SAW STACK   ", B+21, B+22, 95, 95, 3, 11);       // Poly Saw + FM Polysynth Stack
     p[32] = makeStereoLayer("GAMELAN ORCHESTRA   ", B+32, A+32, 95, 90, 5, 9);        // Balinese Gamelan + Tubular Bells
     p[33] = makeStereoLayer("DREAM TINE AMBIENCE ", B+3,  B+24, 94, 90, 5, 9);        // Dream Tine + Heaven Pad
-    p[34] = makeStereoLayer("OBX & JUPITER STACK ", B+16, B+17, 95, 95, 4, 10);       // OBX FM Brass + Jupiter Brass
+    p[34] = makeStereoLayer("ANALOG BRASS STACK  ", B+16, B+17, 95, 95, 4, 10);       // OBX FM Brass + Poly 8 Brass
     p[35] = makeStereoLayer("TECHNO ACID FM BASS ", A+15, B+15, 97, 95, 6, 8);        // Acid 303 FM + Techno FM Bass
     p[36] = makeStereoLayer("BREATH FLUTE & HARP ", A+61, A+52, 94, 92, 6, 8);        // Shakuhachi Flute + Concert Harp
     p[37] = makeStereoLayer("PAN FLUTE & WARM PAD", A+62, A+26, 95, 90, 6, 8);        // Andean Pan Flute + Warm Pad

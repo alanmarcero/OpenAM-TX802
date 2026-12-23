@@ -7,9 +7,9 @@
 namespace tx802 {
 
 // Hardware-level Sub-CPU (HD63C03YP) + YM3609 (EGM) + YM2604 (OPS2) +
-// Burr-Brown PCM54HP 16-bit DAC + $1C00/$1E00 Mix Bus I/II Crossbar.
+// PCM54HP 16-bit DAC + $1C00/$1E00 Mix Bus I/II Crossbar.
 // Decodes all 38 inter-CPU parallel port commands directly from the live
-// Yamaha TX802 XB224 Master OS ROM and renders 16-voice x 6-operator FM audio
+// TX802 XB224 Master OS ROM and renders 16-voice x 6-operator FM audio
 // at the native 49,096.354 Hz OPS2 clock, resampled to the host sample rate.
 class YM2604_OPS2 {
 public:
@@ -155,7 +155,7 @@ private:
         void reset() { z1L = z2L = z1R = z2R = 0.0f; }
     };
 
-    // Hardware lookup tables (256-entry Yamaha quarter-wave logsin & exp + fast rate/exp2 LUTs)
+    // Hardware lookup tables (256-entry quarter-wave logsin & exp + fast rate/exp2 LUTs)
     static std::array<uint16_t, 256> sLogSin_;
     static std::array<uint16_t, 256> sExpTable_;
     static std::array<double, 4097> sExp2Frac_;

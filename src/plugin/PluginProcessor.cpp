@@ -238,7 +238,7 @@ bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, co
         return true;
     }
 
-    msg = "File is 32 KB but not a valid Yamaha TX802 XB224 Program ROM.";
+    msg = "File is 32 KB but not a valid TX802 XB224 Program ROM.";
     return false;
 }
 
@@ -1694,7 +1694,7 @@ bool OpenAMTX802Processor::restoreNvramFromFile(const juce::File& src) {
 suite::HardwareRomInfo OpenAMTX802Processor::buildHardwareRomInfo() {
     suite::HardwareRomInfo info;
     info.isHardwareEmulator = true;
-    info.expectedFiles = "Yamaha TX802 XB224 IC6 27C256 (32 KB .bin / .rom / .zip)";
+    info.expectedFiles = "TX802 XB224 IC6 27C256 (32 KB .bin / .rom / .zip)";
     info.loadedPath = loadedRomPath_;
     info.sha256 = romSha256Hex_.isEmpty() ? juce::String("(No ROM loaded)") : romSha256Hex_;
     info.crc32Hex = romCrc32Hex_.isEmpty() ? juce::String("--------") : romCrc32Hex_;

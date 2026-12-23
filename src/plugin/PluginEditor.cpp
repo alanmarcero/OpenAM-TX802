@@ -503,7 +503,7 @@ public:
         next.unpoweredLcdLine0 = "NO TX802 XB224 ROM LOADED";
         next.unpoweredLcdLine1 = statusBanner.isNotEmpty()
             ? statusBanner
-            : "Click LOAD ROM / SYX or drop Yamaha TX802 v1.5 .bin / .zip here";
+            : "Click LOAD ROM / SYX or drop TX802 v1.5 .bin / .zip here";
 
         if (next != view_ || !hasPaintedOnce_) {
             view_ = std::move(next);
@@ -1237,7 +1237,7 @@ void OpenAMTX802Editor::populatePerformanceMenu() {
 
 void OpenAMTX802Editor::openFileChooser() {
     fileChooser_ = std::make_unique<juce::FileChooser>(
-        "Load Yamaha TX802 XB224 ROM (.bin / .zip), SysEx (.syx), or Patch (.oamtx)",
+        "Load TX802 XB224 ROM (.bin / .zip), SysEx (.syx), or Patch (.oamtx)",
         juce::File::getSpecialLocation(juce::File::userHomeDirectory).getChildFile("Downloads"),
         "*.bin;*.rom;*.zip;*.syx;*.oamtx");
 

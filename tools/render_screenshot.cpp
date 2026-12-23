@@ -170,7 +170,7 @@ bool runVerifyUiSuite() {
 
         const auto tmpSyx = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("tx802_verify_test.syx");
         if (!proc.exportCurrentVoiceSysex(tmpSyx) || tmpSyx.getSize() != 163)
-            return fail("exportCurrentVoiceSysex must produce 163-byte Yamaha VCED SysEx");
+            return fail("exportCurrentVoiceSysex must produce 163-byte VCED SysEx");
         tmpSyx.deleteFile();
     }
 

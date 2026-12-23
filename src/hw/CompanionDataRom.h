@@ -8,7 +8,7 @@ namespace tx802 {
 
 // Clean-room 32 KB Companion Data & Preset ROM (IC7/IC10, mapped to $6000-$7FFF
 // via bank register $1200 values $10, $11, $12, $13).
-// Provides exact Yamaha log-frequency, KLS, EG/OL, velocity, volume, and microtuning
+// Provides exact TX802 log-frequency, KLS, EG/OL, velocity, volume, and microtuning
 // tables, CGRAM icon sets, 100 LCD screen templates, and 128 6-op FM Preset Voices.
 // Also supports replacing the 32 KB image with an original user-supplied IC7/IC10 dump.
 class CompanionDataRom {

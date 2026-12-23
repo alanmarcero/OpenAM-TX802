@@ -14,7 +14,7 @@
 
 namespace tx802 {
 
-// Custom Yamaha TX802 industrial rackmount LookAndFeel (eliminates stock JUCE widget chrome)
+// Custom TX802 industrial rackmount LookAndFeel (eliminates stock JUCE widget chrome)
 class TX802LookAndFeel : public juce::LookAndFeel_V4 {
 public:
     TX802LookAndFeel();
