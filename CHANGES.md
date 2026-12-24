@@ -1,0 +1,18 @@
+# OpenAM-TX802 changes
+
+## 1.1.3
+- The portamento and pitch EG follow the firmware rate table and step laws. An octave pitch EG sweep at rate 70 took 0.034 s; it now takes the hardware time, so voices with a pitch EG move more slowly than before.
+- EG rate 0 is the slowest rate, as the manual says. A rate 0 release ran faster than rates 1 and 2.
+- LFO AM uses the firmware's level table and headroom clamp with the EG bias. Bias 128 at AMS 7 gave -17.7 dB instead of -8.8 dB, and full AMD with bias 255 silenced half of each LFO cycle.
+- The controller pitch bias raises the pitch by the full amount (a $0555 bias now takes 440 Hz to 554.4 Hz, not 466.3 Hz).
+- The FM editor and the browser fit the editor at every size, so the TG trims and the Import/Export row stay in reach. Below 800 px the toolbar scales down instead of hiding the volume slider and cutting LIM.
+- The performance selector names the edit buffer that the LCD shows, and the bank list shows the patch count once.
+- The data-entry legends match the panel, including ASSIGN, and key 9 reads "#&+".
+- Ctrl-click on macOS opens the parameter menu, and clicks on a menu no longer change the DAC switch or the TG trims under it.
+- TG trims and stereo width changes ramp over 5 ms.
+- The plugin reports a 503 s tail, which covers the slowest EG release through the Post-FX rack, so offline bounces keep the whole tail.
+- The SoftClip limiter passes audio below 0.70 of its ceiling unchanged, and the LIM button colour follows the limiter mode.
+- Switch parameters restore as fully on or off when a session loads.
+- Extended Settings no longer shows controls that the TX802 does not read.
+- Standalone crash recovery checks the settings file the app writes, and validator runs no longer overwrite the last-session file.
+- The README states that the ROM filename rule covers every search folder, and the Guide tab matches what the editor does.
