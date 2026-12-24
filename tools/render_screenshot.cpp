@@ -474,6 +474,19 @@ bool runVerifyUiSuite() {
                 }
             }
         }
+        // At each zoom step, the toolbar fits the editor, and no toolbar control is cut off.
+        std::vector<suite::SuiteToolbar*> bars;
+        collectComponents(*txEd, bars);
+        if (bars.size() != 1)
+            return fail("Editor must show one toolbar");
+        for (const float scale : {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f}) {
+            txEd->applyScale(scale);
+            if (txEd->getLocalArea(bars[0], bars[0]->getLocalBounds().toFloat()).getRight() > static_cast<float>(txEd->getWidth()) + 0.5f)
+                return fail("Toolbar must fit the editor width");
+            for (auto* c : bars[0]->getChildren())
+                if (c->getBounds().isEmpty() || !bars[0]->getLocalBounds().contains(c->getBounds()))
+                    return fail(("Toolbar control is cut off: " + c->getTitle()).toRawUTF8());
+        }
         txEd->applyScale(1.0f);
         txEd->setKeyboardVisible(true);
         txEd->setOverlayMode(0);
