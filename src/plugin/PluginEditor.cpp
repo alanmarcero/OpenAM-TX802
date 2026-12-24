@@ -913,7 +913,7 @@ private:
     struct TgTrimRow {
         juce::String id;
         juce::Label lbl;
-        juce::Slider slider;
+        MenuClickGuard<juce::Slider> slider;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attach;
     };
 
