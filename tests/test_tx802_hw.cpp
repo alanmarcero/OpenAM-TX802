@@ -1,4 +1,5 @@
 #include "../src/hw/TX802Board.h"
+#include "../src/suite/SafetyLimiter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -427,9 +428,31 @@ static bool testDspRegressions() {
     return true;
 }
 
+static bool testSafetyLimiterSoftClipKnee() {
+    std::cout << "[1c/6] Testing SafetyLimiter SoftClip knee...\n";
+    suite::SafetyLimiter lim;
+    lim.prepare(48000.0);
+    std::vector<float> sine(4800);
+    for (size_t i = 0; i < sine.size(); ++i)
+        sine[i] = 0.5f * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 1000.0 * static_cast<double>(i) / 48000.0));
+    auto quiet = sine;
+    lim.process(quiet.data(), nullptr, static_cast<int>(quiet.size()));
+    std::vector<float> loud(sine.size());
+    std::transform(sine.begin(), sine.end(), loud.begin(), [](float x) { return 4.0f * x; });
+    lim.process(loud.data(), nullptr, static_cast<int>(loud.size()));
+    const float loudPeak = std::accumulate(loud.begin(), loud.end(), 0.0f, [](float m, float x) { return std::max(m, std::fabs(x)); });
+    if (quiet != sine || loudPeak > 0.96605088f) {
+        std::cerr << "  FAIL: SoftClip must pass a -6 dBFS sine unchanged and keep +6 dBFS under -0.3 dB (peak=" << loudPeak << ")\n";
+        return false;
+    }
+    std::cout << "  PASS (-6 dBFS bit-identical, +6 dBFS peak " << loudPeak << ")\n";
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (!testCpuIsa()) return 1;
     if (!testDspRegressions()) return 1;
+    if (!testSafetyLimiterSoftClipKnee()) return 1;
     if (argc > 1 && std::string(argv[1]) == "--cpu-only") return 0;
 
     std::string romPath = (argc > 1)
