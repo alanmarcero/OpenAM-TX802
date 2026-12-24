@@ -137,7 +137,7 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
 }
 
 void StudioShelf::mouseDown(const juce::MouseEvent& e) {
-    if (e.eventComponent == &dacToggle_ && (e.mods.isRightButtonDown() || e.mods.isAltDown()))
+    if (e.eventComponent == &dacToggle_ && (e.mods.isPopupMenu() || e.mods.isAltDown()))
         processor_.midiCc().showMenu("authenticDac", dacToggle_);
 }
 

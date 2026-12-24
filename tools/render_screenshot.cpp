@@ -454,6 +454,21 @@ bool runVerifyUiSuite() {
         if (limBtn->getButtonText() != "LIM:-" || limBtn->findColour(juce::TextButton::buttonColourId) != darkColour)
             return fail("LIM button must go dark when the host turns the limiter off");
 
+#if JUCE_MAC
+        // A ctrl-click opens the menu of the master gain and width knobs.
+        std::vector<tx802::PrecisionKnob*> knobs;
+        collectComponents(*txEd, knobs);
+        if (knobs.size() != 2)
+            return fail("Studio shelf must show the master gain and width knobs");
+        for (auto* knob : knobs) {
+            bool menuOpened = false;
+            knob->onRightClick = [&menuOpened] { menuOpened = true; };
+            clickWidget(*knob, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier));
+            if (!menuOpened)
+                return fail("A ctrl-click must open the knob menu");
+        }
+#endif
+
         if (txEd->panelKeyBoundsForTest(tx802::PanelKey::TG1)
                 != tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1))
             return fail("TG1 must be placed from PanelGeometry");

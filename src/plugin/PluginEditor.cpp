@@ -177,7 +177,7 @@ PrecisionKnob::PrecisionKnob(const juce::String& title, const juce::String& suff
 }
 
 void PrecisionKnob::mouseDown(const juce::MouseEvent& e) {
-    if (e.mods.isRightButtonDown() || e.mods.isAltDown()) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
         if (onRightClick) onRightClick();
         return;
     }
@@ -786,7 +786,7 @@ public:
     }
 
     void mouseDown(const juce::MouseEvent& e) override {
-        if (!e.mods.isRightButtonDown() && !e.mods.isAltDown()) return;
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) return;
         for (auto& r : tgTrim_) {
             if (e.eventComponent == &r.slider) {
                 proc_.midiCc().showMenu(r.id, r.slider);
