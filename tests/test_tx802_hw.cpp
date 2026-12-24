@@ -374,6 +374,22 @@ static bool testDspRegressions() {
         }
     }
 
+    // $52 pitch bias adds to the 4096/oct note pitch word unscaled (XB223 $E439): $0555 = +4 semitones
+    {
+        YM2604_OPS2 s;
+        setupCarrier(s, 0, 0);
+        send(s, 0x52, {0, 0, 0, 0x05, 0x55});
+        send(s, 0x81, {0x00});
+        const int n = static_cast<int>(kSr * 0.1);
+        std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+        s.renderBlock(l.data(), r.data(), n);
+        const double f = measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.02), static_cast<size_t>(kSr * 0.06), kSr);
+        if (std::abs(f - 554.37) > 3.0) {
+            std::cerr << "  FAIL: $52 pitch bias $0555 must raise 440 Hz by 4 semitones (f=" << f << ")\n";
+            return false;
+        }
+    }
+
     std::cout << "  PASS (cmd $57 law, PMD/PMS ~23.6 st, LFD gating, 2-stage delay, LKS=$7FFF, S&H per-TG LCG, smooth -96 dB release)\n";
     return true;
 }
