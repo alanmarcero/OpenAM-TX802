@@ -31,7 +31,7 @@ MilliRect modeKeyMm(int index0to7) {
 // Row 0: 1 DEF, 2 GHI, 3 JKL, +1
 // Row 1: 4 MNO, 5 PQR, 6 STU, -1
 // Row 2: 7 VWX, 8 YZ!, 9 &+/, INT
-// Row 3: 0 ABC, SPACE, ENTER, CRT
+// Row 3: 0 ABC, -, ENTER, CRT
 bool keypadCell(PanelKey key, int& row, int& col) {
     switch (key) {
         case PanelKey::Key1: row = 0; col = 0; return true;
@@ -105,6 +105,7 @@ MilliRect silkMm(SilkId id) {
         case SilkId::CartridgeLabel: return { 292.0f, 42.0f, 76.0f, 4.0f };
         case SilkId::CartridgeWell: return { 292.0f, 47.0f, 76.0f, 34.0f };
         case SilkId::DataLabel: return { 376.0f, 6.0f, 78.0f, 4.0f };
+        case SilkId::AssignLabel: return { 433.6f, 6.0f, 18.0f, 4.0f };
     }
     return {};
 }

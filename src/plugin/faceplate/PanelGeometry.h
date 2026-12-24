@@ -35,7 +35,8 @@ enum class SilkId {
     ModeLabel,
     CartridgeLabel,
     CartridgeWell,
-    DataLabel
+    DataLabel,
+    AssignLabel
 };
 
 constexpr uint32_t kSilkWhite = 0xFFE6E6E2u;
