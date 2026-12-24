@@ -1013,10 +1013,13 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
     // 5. Burr-Brown PCM54HP 16-bit DAC quantization per TG + $1C00/$1E00 Mix Bus I/II analog crossbar
     double mixI = 0.0;
     double mixII = 0.0;
+    // Slew TG trims and width by at most their full 0-1.5 range per 5 ms (245 samples) to avoid block-rate zipper steps.
+    constexpr float kTrimSlew = 1.5f / 245.0f;
 
     for (int t = 0; t < NUM_TGS; ++t) {
-        double gain = sVolAttenLut_[tgs_[t].volumeAtten]
-                    * static_cast<double>(tgVolumeTrim_[static_cast<size_t>(t)]);
+        auto& trim = tgTrimCur_[static_cast<size_t>(t)];
+        trim += std::clamp(tgVolumeTrim_[static_cast<size_t>(t)] - trim, -kTrimSlew, kTrimSlew);
+        double gain = sVolAttenLut_[tgs_[t].volumeAtten] * static_cast<double>(trim);
         double tgSig = tgSum[t] * gain;
 
         // Authentic Burr-Brown PCM54HP 16-bit integer DAC stage
@@ -1061,7 +1064,8 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
 
     // Apply stereo width & gentle analog output stage soft saturation
     double mid = 0.5 * (mixI + mixII);
-    double side = 0.5 * (mixI - mixII) * static_cast<double>(stereoWidth_);
+    stereoWidthCur_ += std::clamp(stereoWidth_ - stereoWidthCur_, -kTrimSlew, kTrimSlew);
+    double side = 0.5 * (mixI - mixII) * static_cast<double>(stereoWidthCur_);
     double l = (mid + side) * static_cast<double>(masterGainCur_) * 1.15;
     double r = (mid - side) * static_cast<double>(masterGainCur_) * 1.15;
 
