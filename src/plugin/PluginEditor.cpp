@@ -1431,7 +1431,14 @@ void OpenAMTX802Editor::resized() {
     const int topH = suite::SuiteToolbar::kBarHeight;
     const int botH = hoverBarVisible_ ? suite::HoverInfoBar::kBarHeight : 0;
 
-    if (toolbar_) toolbar_->setBounds(b.removeFromTop(topH));
+    if (toolbar_) {
+        // The toolbar controls need 800 px. A narrower editor scales the toolbar down.
+        const float barScale = std::min(1.0f, static_cast<float>(b.getWidth()) / 800.0f);
+        toolbar_->setBounds(0, 0, juce::roundToInt(static_cast<float>(b.getWidth()) / barScale),
+                            juce::roundToInt(static_cast<float>(topH) / barScale));
+        toolbar_->setTransform(juce::AffineTransform::scale(barScale));
+        b.removeFromTop(topH);
+    }
     if (hoverBarVisible_) hoverBar_.setBounds(b.removeFromBottom(botH));
 
     if (rack_) {
