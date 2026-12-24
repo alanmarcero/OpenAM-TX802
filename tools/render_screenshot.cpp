@@ -162,10 +162,14 @@ bool runVerifyUiSuite() {
 
         proc.setTgVoiceParam(0, 0, tx802::TX802Board::VoiceField::Algorithm, 2);
         proc.processBlock(buf, mb);
+        auto* dac = proc.apvts().getParameter("authenticDac");
+        dac->setValueNotifyingHost(0.6f);
         proc.setStateInformation(stateV2.getData(), static_cast<int>(stateV2.getSize()));
         auto restored = proc.getUiSnapshot();
         if (restored.voiceInspector.algorithm != 11 || restored.voiceInspector.ops[5].ol != 77)
             return fail("Live unsaved edit buffer did not survive state save/restore");
+        if (dac->getValue() != 1.0f)
+            return fail("State restore must snap a raw 0.6 DAC value back to on");
 
         // Backward-compatible v1 XML restore check
         juce::XmlElement v1("OpenAM_TX802_State");
