@@ -643,7 +643,8 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         // Effective base pitch for Ratio mode:
         // Verified from XB224 ROM:
         //   $62 Note Pitch, $3A TG Tune, and $68 Pitch EG ($9912: ADDD $C8,X) are all 4096 counts/octave (1.0x).
-        //   $50 Pitch Bend ($88E0) and $52 Ctrl Pitch Bias ($8A5E) are 16384 counts/octave (0.25x).
+        //   $50 Pitch Bend ($88E0) is 16384 counts/octave (0.25x).
+        //   $52 Ctrl Pitch Bias adds to the note pitch word unscaled (XB223 $E439).
         //   $7B Micro-Detune ($97BB) provides per-TG stereo chorus detuning.
         double driftCounts = 0.0;
         if (vintageDrift_ > 1.0e-4f) {
@@ -657,7 +658,7 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         double basePitch = pitchNow
                          + static_cast<double>(mtg.tgTune)
                          + static_cast<double>(mtg.pitchBend) * 0.25
-                         + static_cast<double>(mtg.ctrlPitchBias) * 0.25
+                         + static_cast<double>(mtg.ctrlPitchBias)
                          + v.pegCurrent
                          + static_cast<double>(v.microDetune) * 0.5
                          + lfoPitchMod
