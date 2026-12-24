@@ -1,5 +1,8 @@
 # OpenAM-TX802 changes
 
+## 1.1.4
+- Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
+
 ## 1.1.3
 - The portamento and pitch EG follow the firmware rate table and step laws. An octave pitch EG sweep at rate 70 took 0.034 s; it now takes the hardware time, so voices with a pitch EG move more slowly than before.
 - EG rate 0 is the slowest rate, as the manual says. A rate 0 release ran faster than rates 1 and 2.
