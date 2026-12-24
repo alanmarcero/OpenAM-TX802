@@ -14,6 +14,7 @@ std::array<double, 64> YM2604_OPS2::sEgRateLut_{};
 std::array<double, 256> YM2604_OPS2::sPortaRateLut_{};
 std::array<double, 256> YM2604_OPS2::sPegRateLut_{};
 std::array<double, 256> YM2604_OPS2::sVolAttenLut_{};
+std::array<uint8_t, 256> YM2604_OPS2::sAmAttenLut_{};
 std::array<uint8_t, 64> YM2604_OPS2::sLfoSin64_{};
 
 void YM2604_OPS2::initTables() {
@@ -50,6 +51,11 @@ void YM2604_OPS2::initTables() {
             sVolAttenLut_[a] = std::exp2(-static_cast<double>(a) / 32.0);
         }
         sVolAttenLut_[255] = 0.0;
+        // Clean-room XB223 $E4F2 AM table (within 1 LSB): linear depth x -> 1/32-octave attenuation, 255 = full depth
+        for (int x = 0; x < 255; ++x) {
+            sAmAttenLut_[x] = static_cast<uint8_t>(std::min(255.0, std::floor(-32.0 * std::log2((255.0 - x) / 256.0))));
+        }
+        sAmAttenLut_[255] = 255;
         // Clean-room quarter-wave 7-bit LFO sine table matching XB223 $E348-$E387 symmetry (within 1 LSB)
         for (int i = 0; i < 64; ++i) {
             double s = std::sin(((i + 0.5) / 128.0) * kPi) * 127.0;
@@ -635,10 +641,13 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         const int32_t pitchMod16 = ((lfoRaw < 0) ? -pmProd : pmProd) >> 1;
         const double lfoPitchMod = static_cast<double>(pitchMod16) * 0.25;
 
-        // Total LFO Amplitude Modulation (XB223 $E4BD-$E4D5: LFD gates ONLY lfoAmd, not modAmp $52 d[1])
+        // Total LFO Amplitude Modulation + EG Bias (XB223 $E4B5-$E4E1: LFD gates ONLY lfoAmd, not modAmp $52 d[1]).
+        // The firmware clamps the depth to 255 - bias, adds the bias, and maps the sum through the $E4F2 table.
         const uint32_t delayedAmd = (static_cast<uint32_t>(mtg.lfoAmd) * delayEnvHi) >> 8;
-        const double amDepth = static_cast<double>(std::min<uint32_t>(255u, delayedAmd + mtg.modAmp)) / 255.0;
-        const double lfoAmpMod = (static_cast<double>(127 - static_cast<int>(lfoRaw)) / 255.0) * amDepth; // 0=peak, 1=trough
+        const uint32_t amDepth = std::min<uint32_t>(255u, delayedAmd + mtg.modAmp);
+        const uint32_t clampedDepth = std::min<uint32_t>(255u, amDepth + mtg.modEgBias) - mtg.modEgBias;
+        const uint32_t amIndex = ((clampedDepth * static_cast<uint32_t>(127 - lfoRaw)) >> 8) + mtg.modEgBias;
+        const double lfoAmpMod = sAmAttenLut_[amIndex] / 255.0; // 0 = no attenuation, 1 = full AMS depth
 
         // Effective base pitch for Ratio mode:
         // Verified from XB224 ROM:
@@ -740,9 +749,6 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
             if (opP.ams > 0) {
                 double amsScale = kAmsScale[opP.ams & 7];
                 amsAtten12 = static_cast<int32_t>(lfoAmpMod * amsScale);
-                if (mtg.modEgBias > 0) {
-                    amsAtten12 += static_cast<int32_t>((mtg.modEgBias / 255.0) * amsScale * 0.5);
-                }
             }
             opAtten[opIdx] = static_cast<int32_t>(opS.envAtten) + noteAtten12 + amsAtten12;
 
