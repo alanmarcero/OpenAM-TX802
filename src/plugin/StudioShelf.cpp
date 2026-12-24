@@ -178,8 +178,16 @@ void StudioShelf::updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& sna
     miniKeyboard_.syncActiveNotes(snap.activeNotes);
 
     suppressPerfCombo_ = true;
-    if (perfSelector_.getSelectedId() != static_cast<int>(snap.currentPerf) + 1)
-        perfSelector_.setSelectedId(static_cast<int>(snap.currentPerf) + 1, juce::dontSendNotification);
+    // The LCD shows the edit buffer. If its name differs from the stored slot, for example the
+    // seeded ALAN M BANK A buffer, the selector shows the edit buffer and not the stored slot.
+    const int perfId = static_cast<int>(snap.currentPerf) + 1;
+    const auto editLabel = juce::String(perfId).paddedLeft('0', 2) + " : " + juce::String(snap.perfName).trimEnd();
+    if (!snap.romLoaded || perfSelector_.getItemText(perfId - 1) == editLabel) {
+        if (perfSelector_.getSelectedId() != perfId)
+            perfSelector_.setSelectedId(perfId, juce::dontSendNotification);
+    } else if (perfSelector_.getText() != editLabel + " (edit)") {
+        perfSelector_.setText(editLabel + " (edit)", juce::dontSendNotification);
+    }
     suppressPerfCombo_ = false;
 
     clearLatchBtn_.setVisible(processor_.hasAnyLatchedKey());
