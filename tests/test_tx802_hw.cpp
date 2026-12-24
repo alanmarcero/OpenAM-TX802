@@ -408,6 +408,42 @@ static bool testDspRegressions() {
         }
     }
 
+    // $6B00 rate table follows XB536, and porta/PEG step the rate byte per 192.3 Hz XB223 tick:
+    // an octave glide at byte 39 (porta time 50) ends at 0.284 s, a PEG octave sweep at byte 79 (rate 70) at 0.270 s.
+    {
+        const int r0 = cdr.readBank(0, 0x0B00), r70 = cdr.readBank(0, 0x0B00 + 70);
+        const int r90 = cdr.readBank(0, 0x0B00 + 90), r99 = cdr.readBank(0, 0x0B00 + 99);
+        if (r0 != 1 || r70 != 79 || r90 != 171 || r99 != 255) {
+            std::cerr << "  FAIL: CompanionDataRom $6B00 mismatch (R0=" << r0 << " R70=" << r70 << " R90=" << r90 << " R99=" << r99 << ")\n";
+            return false;
+        }
+        auto sweepFreqs = [&](bool usePeg) {
+            YM2604_OPS2 s;
+            setupCarrier(s, 0, 0);
+            if (usePeg) {
+                send(s, 0x60, {79, 0xFF, 0xFF, 0xFF});
+                send(s, 0x68, {0, 0, 0, 0, 0, 0, 0xF0, 0x00}); // starts one octave down
+            } else {
+                send(s, 0x47, {39});
+                send(s, 0x74, {0x93, 0x2C}); // glides up from 220 Hz
+            }
+            send(s, 0x81, {0x00});
+            const int n = static_cast<int>(kSr * 0.34);
+            std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+            s.renderBlock(l.data(), r.data(), n);
+            return std::array<double, 2>{measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.20), static_cast<size_t>(kSr * 0.04), kSr),
+                                         measureZeroCrossFreq(l, static_cast<size_t>(kSr * 0.30), static_cast<size_t>(kSr * 0.04), kSr)};
+        };
+        for (bool usePeg : {false, true}) {
+            const auto f = sweepFreqs(usePeg);
+            if (f[0] > 430.0 || std::abs(f[1] - 440.0) > 2.0) {
+                std::cerr << "  FAIL: " << (usePeg ? "PEG" : "portamento") << " octave sweep timing wrong (f@0.20-0.24 s="
+                          << f[0] << " Hz, f@0.30-0.34 s=" << f[1] << " Hz)\n";
+                return false;
+            }
+        }
+    }
+
     // $52 pitch bias adds to the 4096/oct note pitch word unscaled (XB223 $E439): $0555 = +4 semitones
     {
         YM2604_OPS2 s;

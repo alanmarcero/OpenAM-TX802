@@ -199,14 +199,16 @@ void CompanionDataRom::buildCleanRoom() {
         rom_[0x0A80 + pl] = static_cast<uint8_t>(std::clamp(val, 0, 255));
     }
 
-    // 11. $6B00: Pitch EG / Portamento Rate Table (100 bytes: 0..99 -> 0x00..0xFF, 99 -> 0xFF instant)
-    for (int r = 0; r < 100; ++r) {
-        if (r == 99) {
-            rom_[0x0B00 + r] = 0xFF;
-        } else {
-            int v = static_cast<int>(std::round(r * (254.0 / 98.0)));
-            rom_[0x0B00 + r] = static_cast<uint8_t>(std::clamp(v, 0, 254));
-        }
+    // 11. $6B00: Pitch EG / Portamento Rate Table (100 bytes, 99 -> 0xFF instant).
+    // Clean-room piecewise-linear curve through 18 knots, within 1 LSB of XB536.
+    static constexpr int kRateKnots[18][2] = {
+        {0, 1}, {26, 15}, {41, 28}, {50, 41}, {63, 64}, {69, 76}, {75, 94}, {79, 110}, {84, 135},
+        {90, 171}, {92, 185}, {93, 193}, {94, 202}, {95, 211}, {96, 232}, {97, 243}, {98, 254}, {99, 255}};
+    for (int k = 0; k < 17; ++k) {
+        const int r0 = kRateKnots[k][0], v0 = kRateKnots[k][1];
+        const int r1 = kRateKnots[k + 1][0], v1 = kRateKnots[k + 1][1];
+        for (int r = r0; r <= r1; ++r)
+            rom_[0x0B00 + r] = static_cast<uint8_t>(std::lround(v0 + (v1 - v0) * (r - r0) / static_cast<double>(r1 - r0)));
     }
 
     // 12. $6B80: MIDI Velocity Attenuation Table (128 bytes: vel 127 -> 0x00, vel 0 -> 0x80)
