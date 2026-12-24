@@ -203,6 +203,8 @@ private:
     int masterGainLeft_ = 0;
     float vintageDrift_ = 0.0f;
     std::array<float, NUM_TGS> tgVolumeTrim_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<float, NUM_TGS> tgTrimCur_{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    float stereoWidthCur_ = 1.0f;
 
     // Telemetry
     mutable std::array<float, NUM_TGS> tgPeak_{};

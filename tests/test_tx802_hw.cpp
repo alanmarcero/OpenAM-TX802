@@ -444,6 +444,37 @@ static bool testDspRegressions() {
         }
     }
 
+    // A TG trim or width step at a block boundary ramps: the first 8 samples stay within 1.1x of the unchanged level
+    {
+        auto stepRatio = [&](bool stepWidth) {
+            YM2604_OPS2 a, b;
+            for (auto* s : {&a, &b}) {
+                setupCarrier(*s, 0, 0);
+                s->setMixLatch2(0xFF); // TG 1 on Mix I only
+                send(*s, 0x81, {0x00});
+            }
+            std::vector<float> la(2048), ra(2048), lb(2048), rb(2048);
+            a.renderBlock(la.data(), ra.data(), 2048);
+            b.renderBlock(lb.data(), rb.data(), 2048);
+            if (stepWidth) b.setStereoWidth(0.0f);
+            else b.setTgVolumeTrim(0, 0.0f);
+            a.renderBlock(la.data(), ra.data(), 8);
+            b.renderBlock(lb.data(), rb.data(), 8);
+            double sumA = 0.0, sumB = 0.0;
+            for (size_t i = 0; i < 8; ++i) {
+                sumA += std::abs(la[i]);
+                sumB += std::abs(lb[i]);
+            }
+            return sumB / sumA;
+        };
+        const double trimRatio = stepRatio(false), widthRatio = stepRatio(true);
+        if (trimRatio < 1.0 / 1.1 || widthRatio < 1.0 / 1.1) {
+            std::cerr << "  FAIL: TG trim and width steps must ramp (first 8 samples at " << trimRatio << " and "
+                      << widthRatio << " of the unchanged level)\n";
+            return false;
+        }
+    }
+
     // $52 pitch bias adds to the 4096/oct note pitch word unscaled (XB223 $E439): $0555 = +4 semitones
     {
         YM2604_OPS2 s;
