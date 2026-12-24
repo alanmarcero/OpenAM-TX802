@@ -24,9 +24,9 @@ Lines linesFor(PanelKey key) {
         case PanelKey::CursorLeft: return { "INT", "<-", "" };
         case PanelKey::CursorRight: return { "CRT", "->", "" };
         case PanelKey::Enter: return { "ENTER", "", "" };
-        case PanelKey::NoDec: return { "-1", "OFF/NO", "LOWER" };
-        case PanelKey::YesInc: return { "+1", "ON/YES", "UPPER" };
-        case PanelKey::Minus: return { "SPACE", "-/.#", "" };
+        case PanelKey::NoDec: return { "-1", "OFF/NO", "LOWERCASE" };
+        case PanelKey::YesInc: return { "+1", "ON/YES", "UPPERCASE" };
+        case PanelKey::Minus: return { "-", "/.'", "" };
         case PanelKey::PerfSelect: return { "PERFORM SELECT", "", "" };
         case PanelKey::VoiceSelect: return { "VOICE SELECT", "", "" };
         case PanelKey::SystemSetup: return { "SYSTEM SETUP", "", "" };
@@ -71,6 +71,7 @@ juce::String silkText(SilkId id) {
         case SilkId::ModeLabel: return "MODE SELECT";
         case SilkId::CartridgeLabel: return "CARTRIDGE";
         case SilkId::DataLabel: return "DATA ENTRY";
+        case SilkId::AssignLabel: return "ASSIGN";
         default: return {};
     }
 }
@@ -97,9 +98,9 @@ juce::String validateLabels() {
     if (auto e = expect(PanelKey::CursorLeft, "INT", "<-", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::CursorRight, "CRT", "->", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::Enter, "ENTER", "", ""); e.isNotEmpty()) return e;
-    if (auto e = expect(PanelKey::NoDec, "-1", "OFF/NO", "LOWER"); e.isNotEmpty()) return e;
-    if (auto e = expect(PanelKey::YesInc, "+1", "ON/YES", "UPPER"); e.isNotEmpty()) return e;
-    if (auto e = expect(PanelKey::Minus, "SPACE", "-/.#", ""); e.isNotEmpty()) return e;
+    if (auto e = expect(PanelKey::NoDec, "-1", "OFF/NO", "LOWERCASE"); e.isNotEmpty()) return e;
+    if (auto e = expect(PanelKey::YesInc, "+1", "ON/YES", "UPPERCASE"); e.isNotEmpty()) return e;
+    if (auto e = expect(PanelKey::Minus, "-", "/.'", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::TG1, "1", "", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::TG2, "2", "", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::TG3, "3", "", ""); e.isNotEmpty()) return e;
@@ -114,6 +115,8 @@ juce::String validateLabels() {
         return "model silk";
     if (silkText(SilkId::Brand) != "OPENAM")
         return "brand silk";
+    if (silkText(SilkId::AssignLabel) != "ASSIGN")
+        return "assign silk";
     return {};
 }
 

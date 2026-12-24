@@ -47,6 +47,7 @@ void drawPanelSilk(juce::Graphics& g) {
     drawSilkLine(g, SilkId::ModeLabel, white, 9.0f, false, 0.10f);
     drawSilkLine(g, SilkId::CartridgeLabel, white, 9.0f, false, 0.12f);
     drawSilkLine(g, SilkId::DataLabel, white, 9.0f, false, 0.10f);
+    drawSilkLine(g, SilkId::AssignLabel, white, 9.0f, false, 0.10f);
 }
 
 void drawKeyLegends(juce::Graphics& g, juce::Rectangle<float> rect, PanelKey key, bool down) {
