@@ -319,6 +319,14 @@ bool runVerifyUiSuite() {
                 return fail("LastSessionState restart did not recall stereoWidth");
         }
         tmpSess.deleteFile();
+
+        // Crash recovery reads the file that the Standalone app writes (src/suite/LowLatencyStandaloneApp.cpp).
+        juce::PropertiesFile::Options standaloneOptions;
+        standaloneOptions.applicationName = "OpenAM-TX802";
+        standaloneOptions.filenameSuffix = ".settings";
+        standaloneOptions.osxLibrarySubFolder = "Application Support";
+        if (proc.lastSessionForTesting().standaloneSettingsFile() != standaloneOptions.getDefaultFile())
+            return fail("Crash recovery must check the Standalone app settings file");
     }
 
     // 7. Editor lifecycle: aspect-locked resize, collapsible keyboard, QWERTY default OFF, overlays
