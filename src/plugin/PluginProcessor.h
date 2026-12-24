@@ -42,7 +42,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return true; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.0; }
+    // EG rate 0 reaches its 96 dB floor in 503 s. The Post-FX output is then below -60 dBFS.
+    double getTailLengthSeconds() const override { return 503.0; }
 
     int getNumPrograms() override { return 64; }
     int getCurrentProgram() override;

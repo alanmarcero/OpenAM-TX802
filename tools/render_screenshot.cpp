@@ -749,6 +749,76 @@ bool runVerifyUiSuite() {
             return fail("composite median exceeds budget");
     }
 
+    // A 0 dBFS note with the slowest EG release (rate 0) and the maximum Post-FX ring ends within the tail.
+    {
+        const double tail = proc.getTailLengthSeconds();
+        constexpr double sr = 48000.0;
+        constexpr int kBlock = 480;
+        tx802::YM2604_OPS2 eng;
+        eng.setHostSampleRate(sr);
+        eng.setMixLatch1(0xFE);
+        eng.setMixLatch2(0xFE);
+        auto send = [&eng](uint8_t cmd, std::initializer_list<uint8_t> data) {
+            eng.receiveSubCpuByte(false, cmd);
+            for (const uint8_t d : data) eng.receiveSubCpuByte(true, d);
+        };
+        // TG 1 plays one carrier with R4 = 0. At 120 Hz, both delay taps hold whole cycles, so the echoes add in phase.
+        send(0x5F, {0});
+        send(0x0F, {0x40});
+        send(0x0E, {5});
+        send(0x00, {63, 63, 63, 0});
+        send(0x04, {0, 0, 0, 63});
+        send(0x08, {0, 0});
+        send(0x0B, {0x40});
+        send(0x1E, {0});
+        send(0x1F, {31 << 3});
+        send(0x57, {0, 0});
+        send(0x72, {0});
+        send(0x73, {0x85, 0x2E});
+        send(0x74, {0x85, 0x2E});
+        send(0x75, {255, 255, 255, 255, 255, 0x04});
+        send(0x81, {0x00});
+        std::vector<float> l(4096), r(4096);
+        eng.renderBlock(l.data(), r.data(), 4096);
+        float peak = 0.0f;
+        for (size_t i = 2048; i < 4096; ++i)
+            peak = std::max({peak, std::abs(l[i]), std::abs(r[i])});
+        const float gain = 1.0f / peak;
+        suite::PostFxRack fx;
+        fx.prepare(sr);
+        suite::PostFxRack::Params fxp;
+        fxp.enabled = true;
+        fxp.delayOn = true;
+        fxp.delayDiv = 5; // A half note at 30 BPM clamps to the 1.9 s maximum.
+        fxp.delayFeedback = 0.88f;
+        fxp.delayDamp = 0.0f;
+        fxp.delayMix = 1.0f;
+        fxp.reverbOn = true;
+        fxp.reverbSize = 0.95f;
+        fxp.reverbDamp = 0.0f;
+        fxp.reverbMix = 1.0f;
+        const int noteOff = static_cast<int>(2.0 * sr);
+        const int total = static_cast<int>((2.0 + tail + 5.0) * sr);
+        int lastLoud = 0;
+        for (int start = 0; start < total; start += kBlock) {
+            if (start == noteOff)
+                send(0x71, {0x02});
+            eng.renderBlock(l.data(), r.data(), kBlock);
+            for (int i = 0; i < kBlock; ++i) {
+                l[size_t(i)] *= gain;
+                r[size_t(i)] *= gain;
+            }
+            fx.process(l.data(), r.data(), kBlock, fxp, 30.0);
+            for (int i = 0; i < kBlock; ++i)
+                if (std::max(std::abs(l[size_t(i)]), std::abs(r[size_t(i)])) >= 1.0e-3f)
+                    lastLoud = start + i;
+        }
+        const double ring = (lastLoud - noteOff) / sr;
+        std::cout << "Tail: output falls below -60 dBFS " << ring << " s after note-off; tail " << tail << " s\n";
+        if (ring >= tail)
+            return fail("The slowest EG release through the Post-FX must end within the reported tail");
+    }
+
     std::cout << "ALL TX802 PHASE 0-3 UI & SUITE VERIFICATION CHECKS PASSED!\n";
     return true;
 }
