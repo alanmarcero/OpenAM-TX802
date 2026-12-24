@@ -30,7 +30,7 @@ MilliRect modeKeyMm(int index0to7) {
 // Spec keypad order, not PanelKey numeric order.
 // Row 0: 1 DEF, 2 GHI, 3 JKL, +1
 // Row 1: 4 MNO, 5 PQR, 6 STU, -1
-// Row 2: 7 VWX, 8 YZ!, 9 &+/, INT
+// Row 2: 7 VWX, 8 YZ!, 9 #&+, INT
 // Row 3: 0 ABC, -, ENTER, CRT
 bool keypadCell(PanelKey key, int& row, int& col) {
     switch (key) {
