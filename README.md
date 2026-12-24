@@ -15,10 +15,10 @@ No proprietary ROM binaries are included in this repository. Supply your own leg
 | `XB224` v1.5 `.bin` or `.zip` | TX802 Master OS firmware EPROM (`IC6`, 27C256) | 32,768 bytes (32 KB) |
 | IC7/IC10 Data ROM (optional) | Optional hardware companion Data/Preset ROM (a clean-room companion ROM is built in) | 32,768 bytes (32 KB) |
 
-On startup, OpenAM-TX802 automatically searches:
+On startup, OpenAM-TX802 automatically searches these folders for a `.bin`, `.rom`, or `.zip` file whose name contains `tx802`, `xb224`, or `802`:
 
 1. `<Documents>/OpenAM-TX802/ROMs/`
-2. `<Downloads>/` (filenames containing `tx802`, `xb224`, or `802`)
+2. `<Downloads>/`
 3. The plugin/executable directory
 
 You can also click **LOAD ROM / SYX** or drag and drop a `.bin`, `.zip`, or DX7/TX802 `.syx` file directly onto the window.
