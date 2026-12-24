@@ -327,6 +327,14 @@ bool runVerifyUiSuite() {
         standaloneOptions.osxLibrarySubFolder = "Application Support";
         if (proc.lastSessionForTesting().standaloneSettingsFile() != standaloneOptions.getDefaultFile())
             return fail("Crash recovery must check the Standalone app settings file");
+
+        // Validators and test hosts do not overwrite the last-session file.
+        if (!suite::LastSessionState::isPluginHelperProcessName("auvaltool")
+            || !suite::LastSessionState::isPluginHelperProcessName("pluginval")
+            || !suite::LastSessionState::isPluginHelperProcessName("vst3plugintesthost"))
+            return fail("auvaltool, pluginval and vst3plugintesthost must count as helper processes");
+        if (suite::LastSessionState::isPluginHelperProcessName("reaper"))
+            return fail("A DAW must not count as a helper process");
     }
 
     // 7. Editor lifecycle: aspect-locked resize, collapsible keyboard, QWERTY default OFF, overlays
