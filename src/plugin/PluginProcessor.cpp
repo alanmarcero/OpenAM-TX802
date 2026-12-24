@@ -1869,6 +1869,10 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
             apvts_.replaceState(vt);
             midiCc_.restoreState(vt);
         }
+        // replaceState skips a bool that rounds to the saved value, so a raw host value such as 0.6 stays.
+        for (auto* param : getParameters())
+            if (auto* boolParam = dynamic_cast<juce::AudioParameterBool*>(param))
+                param->setValue(boolParam->get() ? 1.0f : 0.0f);
 
         if (prevLock) {
             if (auto* p = apvts_.getParameter("masterGain"))
