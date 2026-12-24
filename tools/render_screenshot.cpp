@@ -428,6 +428,32 @@ bool runVerifyUiSuite() {
         clickWidget(*dacSwitches[0], leftClick);
         txEd->setOverlayMode(0);
 
+        // The LIM button is lit only while the limiter is on, after a click or a host change.
+        std::vector<juce::Button*> buttons;
+        collectComponents(*txEd, buttons);
+        juce::Button* limBtn = nullptr;
+        juce::Button* prevBtn = nullptr;
+        for (auto* b : buttons) {
+            if (b->getTitle() == "Safety Limiter") limBtn = b;
+            if (b->getTitle() == "Previous Patch") prevBtn = b;
+        }
+        if (limBtn == nullptr || prevBtn == nullptr)
+            return fail("Toolbar LIM and Previous Patch buttons not found");
+        const auto darkColour = prevBtn->findColour(juce::TextButton::buttonColourId);
+        while (limBtn->getButtonText() != "LIM:-")
+            limBtn->onClick();
+        if (limBtn->findColour(juce::TextButton::buttonColourId) != darkColour)
+            return fail("LIM button must go dark when a click turns the limiter off");
+        limBtn->onClick();
+        if (limBtn->findColour(juce::TextButton::buttonColourId) == darkColour)
+            return fail("LIM button must light when a click turns the limiter on");
+        auto hostOff = proc.extendedSettings();
+        hostOff.rt.limiterMode = 0;
+        proc.applyExtendedSettings(hostOff);
+        txEd->refreshFromProcessor();
+        if (limBtn->getButtonText() != "LIM:-" || limBtn->findColour(juce::TextButton::buttonColourId) != darkColour)
+            return fail("LIM button must go dark when the host turns the limiter off");
+
         if (txEd->panelKeyBoundsForTest(tx802::PanelKey::TG1)
                 != tx802::faceplate::panelKeyPx(tx802::PanelKey::TG1))
             return fail("TG1 must be placed from PanelGeometry");
