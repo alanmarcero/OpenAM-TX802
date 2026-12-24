@@ -20,7 +20,7 @@ Lines linesFor(PanelKey key) {
         case PanelKey::Key6: return { "6", "STU", "" };
         case PanelKey::Key7: return { "7", "VWX", "" };
         case PanelKey::Key8: return { "8", "YZ!", "" };
-        case PanelKey::Key9: return { "9", "&+/", "" };
+        case PanelKey::Key9: return { "9", "#&+", "" };
         case PanelKey::CursorLeft: return { "INT", "<-", "" };
         case PanelKey::CursorRight: return { "CRT", "->", "" };
         case PanelKey::Enter: return { "ENTER", "", "" };
@@ -94,7 +94,7 @@ juce::String validateLabels() {
     if (auto e = expect(PanelKey::Key6, "6", "STU", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::Key7, "7", "VWX", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::Key8, "8", "YZ!", ""); e.isNotEmpty()) return e;
-    if (auto e = expect(PanelKey::Key9, "9", "&+/", ""); e.isNotEmpty()) return e;
+    if (auto e = expect(PanelKey::Key9, "9", "#&+", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::CursorLeft, "INT", "<-", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::CursorRight, "CRT", "->", ""); e.isNotEmpty()) return e;
     if (auto e = expect(PanelKey::Enter, "ENTER", "", ""); e.isNotEmpty()) return e;
