@@ -40,8 +40,7 @@ void YM2604_OPS2::initTables() {
         for (int i = 0; i < 28; ++i) {
             sPow2Shift_[i] = std::ldexp(1.0, i - 4);
         }
-        sEgRateLut_[0] = 0.0012;
-        for (int r = 1; r < 64; ++r) {
+        for (int r = 0; r < 64; ++r) {
             sEgRateLut_[r] = std::exp2((r - 44.0) * 0.25);
         }
         // YM3609 $101A attenuation law (verified from XB223 $E4F2): 1/32 oct (0.188 dB) per step, 255 = mute

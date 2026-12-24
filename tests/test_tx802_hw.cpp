@@ -491,6 +491,28 @@ static bool testDspRegressions() {
         }
     }
 
+    // EG rate 0 (voice R 0-1) releases no faster than rate 1
+    {
+        auto releasePeak = [&](uint8_t rate) {
+            YM2604_OPS2 s;
+            setupCarrier(s, 0, 0);
+            send(s, 0x00, {63, 63, 63, rate});
+            send(s, 0x81, {0x00});
+            const int n = static_cast<int>(kSr * 4.0);
+            std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+            s.renderBlock(l.data(), r.data(), 2048);
+            send(s, 0x71, {0x02});
+            s.renderBlock(l.data(), r.data(), n);
+            return peakRange(l, static_cast<size_t>(n) - 2048, 2048);
+        };
+        const float pk0 = releasePeak(0), pk1 = releasePeak(1);
+        if (pk0 < pk1) {
+            std::cerr << "  FAIL: EG rate 0 must release no faster than rate 1 (peak 4 s after key-off: rate 0 " << pk0
+                      << ", rate 1 " << pk1 << ")\n";
+            return false;
+        }
+    }
+
     std::cout << "  PASS (cmd $57 law, PMD/PMS ~23.6 st, LFD gating, 2-stage delay, LKS=$7FFF, S&H per-TG LCG, smooth -96 dB release)\n";
     return true;
 }
