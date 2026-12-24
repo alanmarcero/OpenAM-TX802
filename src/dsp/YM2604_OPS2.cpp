@@ -11,11 +11,13 @@ std::array<uint16_t, 256> YM2604_OPS2::sExpTable_{};
 std::array<double, 4097> YM2604_OPS2::sExp2Frac_{};
 std::array<double, 28> YM2604_OPS2::sPow2Shift_{};
 std::array<double, 64> YM2604_OPS2::sEgRateLut_{};
-std::array<double, 256> YM2604_OPS2::sPortaRateLut_{};
-std::array<double, 256> YM2604_OPS2::sPegRateLut_{};
 std::array<double, 256> YM2604_OPS2::sVolAttenLut_{};
 std::array<uint8_t, 256> YM2604_OPS2::sAmAttenLut_{};
 std::array<uint8_t, 64> YM2604_OPS2::sLfoSin64_{};
+
+// XB223 IC11 timer tick: E-clock 9.4265MHz/4, OCR1=$2FDE (12254) -> 192.31475 Hz.
+// Relative to OPS2 NATIVE_RATE (9.4265MHz/192): (192 / (4 * 12254)) = 48 / 12254 ticks/sample.
+constexpr double kLfoTickPerSample = 48.0 / 12254.0;
 
 void YM2604_OPS2::initTables() {
     static std::once_flag once;
@@ -41,10 +43,6 @@ void YM2604_OPS2::initTables() {
         sEgRateLut_[0] = 0.0012;
         for (int r = 1; r < 64; ++r) {
             sEgRateLut_[r] = std::exp2((r - 44.0) * 0.25);
-        }
-        for (int r = 0; r < 256; ++r) {
-            sPortaRateLut_[r] = std::exp2((r - 180.0) / 24.0) * 2.2;
-            sPegRateLut_[r] = std::exp2((r - 160.0) / 22.0) * 1.4;
         }
         // YM3609 $101A attenuation law (verified from XB223 $E4F2): 1/32 oct (0.188 dB) per step, 255 = mute
         for (int a = 0; a < 255; ++a) {
@@ -490,9 +488,6 @@ void YM2604_OPS2::triggerVoiceKeyOff(int voiceIdx, bool fastDamp) {
 void YM2604_OPS2::updateLfo(double& phase, double& delay1, double& delay2, uint8_t& sh,
                             int tgIdx, uint16_t speed, uint16_t delay, uint8_t wave,
                             int8_t& outRaw, uint8_t& outDelayHi) {
-    // XB223 IC11 timer tick: E-clock 9.4265MHz/4, OCR1=$2FDE (12254) -> 192.31475 Hz.
-    // Relative to OPS2 NATIVE_RATE (9.4265MHz/192): (192 / (4 * 12254)) = 48 / 12254 ticks/sample.
-    constexpr double kLfoTickPerSample = 48.0 / 12254.0;
     static constexpr uint8_t kShSeeds[NUM_TGS] = {0x01, 0x03, 0x05, 0x07, 0x0B, 0x0D, 0x11, 0x13};
 
     // 2-stage LFO delay (XB223 $E2AC-$E2CB): Stage 1 dead delay ($1C), then Stage 2 linear ramp ($1E)
@@ -574,11 +569,12 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
         const auto& tg = tgs_[tgIdx];
         const auto& mtg = tgs_[masterTgIdx];
 
-        // Portamento slew
-        if (mtg.portaRate >= 0xFE || std::abs(v.currentPitch - v.targetPitch) < 0.5) {
+        // Portamento slew (XB223 $E390-$E42B): each timer tick steps rate * ((|diff| >> 10) + 1), or rate * 3 with glissando
+        if (mtg.portaRate == 0xFF || std::abs(v.currentPitch - v.targetPitch) < 0.5) {
             v.currentPitch = static_cast<double>(v.targetPitch);
         } else {
-            double portaSpeed = sPortaRateLut_[mtg.portaRate];
+            const int stepFactor = (mtg.portaGliss != 0) ? 3 : (static_cast<int>(std::abs(v.currentPitch - v.targetPitch)) >> 10) + 1;
+            double portaSpeed = mtg.portaRate * stepFactor * kLfoTickPerSample;
             if (v.currentPitch < v.targetPitch)
                 v.currentPitch = std::min(static_cast<double>(v.targetPitch), v.currentPitch + portaSpeed);
             else
@@ -591,17 +587,18 @@ void YM2604_OPS2::renderNativeSample(float& outL, float& outR, float* tgOutOpt) 
             pitchNow = std::round(pitchNow / kSemi) * kSemi;
         }
 
-        // Pitch EG advance (4 stages; stages 0..2 while keyDown, stage 3 on release)
+        // Pitch EG advance (4 stages; stages 0..2 while keyDown, stage 3 on release).
+        // XB223 $E644-$E6BA steps the raw rate byte per timer tick; 0xFF jumps to the level.
         if (v.pegStage < 4) {
             int st = v.pegStage;
             double target = static_cast<double>(v.pegLevel[st]);
             uint8_t pr = v.pegRate[st];
-            if (pr >= 0xFE) {
+            if (pr == 0xFF) {
                 v.pegCurrent = target;
                 if (st < 2) v.pegStage++;
                 else if (st == 3) v.pegStage = 4;
             } else {
-                double step = sPegRateLut_[pr];
+                double step = pr * kLfoTickPerSample;
                 if (v.pegCurrent < target) {
                     v.pegCurrent += step;
                     if (v.pegCurrent >= target) {
