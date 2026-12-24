@@ -1447,9 +1447,19 @@ void OpenAMTX802Editor::resized() {
     }
 
     const auto overlayBounds = b.reduced(16, 10);
-    if (patchBrowser_ && patchBrowser_->isVisible()) patchBrowser_->setBounds(overlayBounds);
     if (settingsDialog_ && settingsDialog_->isVisible()) settingsDialog_->setBounds(overlayBounds);
-    if (fmOverlay_ && fmOverlay_->isVisible()) fmOverlay_->setBounds(overlayBounds);
+    // The browser and FM editor place rows at fixed offsets and need 414 and 446 px of height.
+    // When the area is shorter, they scale down like the rack so that every row stays visible.
+    auto fitOverlay = [&overlayBounds](juce::Component& overlay, int fullH) {
+        const float sc = std::clamp(static_cast<float>(overlayBounds.getHeight()) / static_cast<float>(fullH), 0.1f, 1.0f);
+        overlay.setTransform(juce::AffineTransform());
+        overlay.setBounds(0, 0, juce::roundToInt(static_cast<float>(overlayBounds.getWidth()) / sc),
+                          juce::roundToInt(static_cast<float>(overlayBounds.getHeight()) / sc));
+        overlay.setTransform(juce::AffineTransform::scale(sc).translated(static_cast<float>(overlayBounds.getX()),
+                                                                         static_cast<float>(overlayBounds.getY())));
+    };
+    if (patchBrowser_ && patchBrowser_->isVisible()) fitOverlay(*patchBrowser_, 414);
+    if (fmOverlay_ && fmOverlay_->isVisible()) fitOverlay(*fmOverlay_, 446);
 
     if (getWidth() > 0 && getHeight() > 0) {
         const float sc = static_cast<float>(getWidth()) / static_cast<float>(kFaceplateW);

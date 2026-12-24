@@ -430,6 +430,36 @@ bool runVerifyUiSuite() {
         if (dacSwitches[0]->getToggleState() == dacBefore)
             return fail("A left click must toggle the DAC switch");
         clickWidget(*dacSwitches[0], leftClick);
+
+        // The browser and FM editor keep every control on screen at 100% and 75%, with and without the keyboard.
+        for (const float scale : {1.0f, 0.75f}) {
+            for (const bool keyboard : {true, false}) {
+                txEd->applyScale(scale);
+                txEd->setKeyboardVisible(keyboard);
+                const auto contentArea = txEd->getLocalBounds()
+                                             .withTrimmedTop(suite::SuiteToolbar::kBarHeight)
+                                             .withTrimmedBottom(suite::HoverInfoBar::kBarHeight);
+                for (const int mode : {1, 3}) {
+                    txEd->setOverlayMode(mode);
+                    juce::Component* overlay = nullptr;
+                    for (auto* c : txEd->getChildren())
+                        if (c->isVisible() && (dynamic_cast<suite::PatchBrowserComponent*>(c) != nullptr
+                                               || c->getTitle() == "TX802 6-Operator FM Voice Editor"))
+                            overlay = c;
+                    if (overlay == nullptr)
+                        return fail("Overlay did not open");
+                    const auto shown = txEd->getLocalArea(overlay, overlay->getLocalBounds());
+                    if (!contentArea.contains(shown))
+                        return fail("Overlay must stay between the toolbar and the hover bar");
+                    for (auto* c : overlay->getChildren())
+                        if (c->isVisible() && !c->getBounds().isEmpty()
+                            && !shown.contains(txEd->getLocalArea(c, c->getLocalBounds())))
+                            return fail(("Overlay control is cut off: " + c->getTitle() + c->getName()).toRawUTF8());
+                }
+            }
+        }
+        txEd->applyScale(1.0f);
+        txEd->setKeyboardVisible(true);
         txEd->setOverlayMode(0);
 
         // The LIM button is lit only while the limiter is on, after a click or a host change.
@@ -717,6 +747,7 @@ int main(int argc, char** argv) {
     bool verifyUi = false;
     bool showcase = false;
     int overlayMode = 0;
+    float uiScale = 1.0f;
     juce::String outPath = "docs/screenshots/preview.png";
     juce::String romPath;
 
@@ -725,6 +756,7 @@ int main(int argc, char** argv) {
         if (arg == "--verify-ui") verifyUi = true;
         else if (arg == "--showcase") showcase = true;
         else if (arg == "--overlay" && i + 1 < argc) overlayMode = juce::String(argv[++i]).getIntValue();
+        else if (arg == "--scale" && i + 1 < argc) uiScale = juce::String(argv[++i]).getFloatValue();
         else if (outPath == "docs/screenshots/preview.png" && !arg.startsWith("--")) outPath = arg;
         else if (!arg.startsWith("--")) romPath = arg;
     }
@@ -761,7 +793,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<juce::AudioProcessorEditor> ed(proc.createEditor());
     auto* txEd = dynamic_cast<tx802::OpenAMTX802Editor*>(ed.get());
     if (!txEd) return 3;
-    txEd->applyScale(1.0f);
+    txEd->applyScale(uiScale);
     if (overlayMode > 0) txEd->setOverlayMode(overlayMode);
     txEd->refreshFromProcessor();
 
