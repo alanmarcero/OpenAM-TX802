@@ -1,5 +1,6 @@
 #include "../src/plugin/PluginProcessor.h"
 #include "../src/plugin/PluginEditor.h"
+#include "../src/plugin/StudioShelf.h"
 #include "../src/plugin/faceplate/PanelGeometry.h"
 #include "../src/plugin/faceplate/PanelLabels.h"
 #include "../src/plugin/faceplate/ChassisBake.h"
@@ -476,6 +477,25 @@ bool runVerifyUiSuite() {
         txEd->applyScale(1.0f);
         txEd->setKeyboardVisible(true);
         txEd->setOverlayMode(0);
+
+        // When the edit buffer name differs from the stored slot, the selector shows the edit buffer name.
+        std::vector<tx802::StudioShelf*> shelves;
+        collectComponents(*txEd, shelves);
+        std::vector<juce::ComboBox*> combos;
+        collectComponents(*txEd, combos);
+        juce::ComboBox* perfBox = nullptr;
+        for (auto* c : combos)
+            if (c->getTitle() == "Performance Selector") perfBox = c;
+        if (shelves.size() != 1 || perfBox == nullptr)
+            return fail("Studio shelf must show the performance selector");
+        auto seeded = proc.getUiSnapshot();
+        seeded.romLoaded = true;
+        seeded.currentPerf = 0;
+        seeded.perfName = "ALAN M BANK A";
+        shelves[0]->updateFromSnapshot(seeded);
+        if (perfBox->getText() != "01 : ALAN M BANK A (edit)")
+            return fail(("Selector must name the seeded edit buffer, not " + perfBox->getText()).toRawUTF8());
+        shelves[0]->updateFromSnapshot(proc.getUiSnapshot());
 
         // The LIM button is lit only while the limiter is on, after a click or a host change.
         std::vector<juce::Button*> buttons;
