@@ -20,6 +20,8 @@ void collectTexts(juce::Component& root, juce::StringArray& out) {
         out.add(l->getText());
     if (auto* b = dynamic_cast<juce::Button*>(&root))
         out.add(b->getButtonText());
+    if (auto* te = dynamic_cast<juce::TextEditor*>(&root))
+        out.add(te->getText());
     if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
         for (int i = 0; i < tabs->getNumTabs(); ++i)
             collectTexts(*tabs->getTabContentComponent(i), out);
@@ -393,6 +395,15 @@ bool runVerifyUiSuite() {
             if (settingsTexts.contains(unread))
                 return fail(unread);
         }
+        // The Guide tab names only drop types the editor accepts, and not the hidden MID button.
+        juce::String guide;
+        for (const auto& t : settingsTexts)
+            if (t.startsWith("QUICK-START")) guide = t;
+        if (guide.isEmpty() || guide.contains("MID toolbar"))
+            return fail("Guide tab must not name the hidden MID button");
+        for (const auto& token : juce::StringArray::fromTokens(guide, " ,()\n", ""))
+            if (token.startsWithChar('.') && token.length() > 1 && !txEd->isInterestedInFileDrag({"x" + token}))
+                return fail(("Guide names a file type the editor rejects: " + token).toRawUTF8());
         txEd->setOverlayMode(3); // Interactive 6-Op FM Editor
 
         // A right-click or Alt-click on a TG trim slider or the DAC switch keeps the value.
