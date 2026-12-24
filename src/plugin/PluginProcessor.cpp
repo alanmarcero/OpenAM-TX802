@@ -1299,7 +1299,7 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
     {
         suite::BankRecord b;
         b.id = "tx802_int_voice";
-        b.name = "Alan M Bank A (64)";
+        b.name = "Alan M Bank A";
         b.kind = suite::BankKind::Factory;
         b.readOnly = true;
         for (int i = 0; i < 64; ++i) {
@@ -1322,7 +1322,7 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
     for (int pb = 0; pb < 2; ++pb) {
         suite::BankRecord b;
         b.id = (pb == 0) ? "tx802_rom_a" : "tx802_rom_b";
-        b.name = (pb == 0) ? "Preset ROM Bank A (64)" : "Preset ROM Bank B (64)";
+        b.name = (pb == 0) ? "Preset ROM Bank A" : "Preset ROM Bank B";
         b.kind = suite::BankKind::Factory;
         b.readOnly = true;
         const char prefix = (pb == 0) ? 'A' : 'B';
@@ -1349,7 +1349,7 @@ void OpenAMTX802Processor::rebuildPatchBanks() {
     {
         suite::BankRecord b;
         b.id = "tx802_int_perf";
-        b.name = "Internal Performances (64)";
+        b.name = "Internal Performances";
         b.kind = suite::BankKind::HardwareRom;
         b.readOnly = true;
         for (int i = 0; i < 64; ++i) {

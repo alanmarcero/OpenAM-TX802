@@ -187,6 +187,10 @@ bool runVerifyUiSuite() {
         proc.rebuildPatchBanks();
         if (proc.patchManager().banks().size() < 5)
             return fail("Expected Internal Perf, Internal Voice, ROM A, ROM B, RAM4 Cart, User banks");
+        // The browser appends the patch count, so a bank name must not carry its own.
+        for (const auto& bank : proc.patchManager().banks())
+            if (bank.name.endsWith(" (" + juce::String(static_cast<int>(bank.patches.size())) + ")"))
+                return fail(("Bank name carries a patch count: " + bank.name).toRawUTF8());
         const auto uri = proc.patchManager().banks().front().patches.front().uri;
         proc.patchManager().setFavorite(uri, true);
         suite::PatchQueryFilter qf;
