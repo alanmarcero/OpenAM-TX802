@@ -14,6 +14,20 @@
 
 namespace {
 
+// Collects label and button text, including tab pages that are not on screen.
+void collectTexts(juce::Component& root, juce::StringArray& out) {
+    if (auto* l = dynamic_cast<juce::Label*>(&root))
+        out.add(l->getText());
+    if (auto* b = dynamic_cast<juce::Button*>(&root))
+        out.add(b->getButtonText());
+    if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&root)) {
+        for (int i = 0; i < tabs->getNumTabs(); ++i)
+            collectTexts(*tabs->getTabContentComponent(i), out);
+    }
+    for (auto* child : root.getChildren())
+        collectTexts(*child, out);
+}
+
 bool runVerifyUiSuite() {
     auto fail = [](const char* msg) {
         std::cerr << "FAIL: " << msg << "\n";
@@ -324,6 +338,21 @@ bool runVerifyUiSuite() {
 
         txEd->setOverlayMode(1); // Patch Browser
         txEd->setOverlayMode(2); // Extended Settings
+
+        // Extended Settings hides the controls and tuning buttons that no TX802 code reads.
+        juce::StringArray settingsTexts;
+        collectTexts(*txEd, settingsTexts);
+        if (!settingsTexts.contains("Velocity Curve:"))
+            return fail("Settings dialog must show the wired Velocity Curve");
+        for (const char* unread : {"Realtime Quality:", "Offline Render Quality:", "HW Safety Buffer:", "CPU Multicore Processing",
+                                   "OpenGL UI Acceleration (restart editor)", "Aftertouch Curve:", "Pitch Bend Override:",
+                                   "Enable MPE (Per-Note Bend / Slide CC74 / Pressure)", "Assignable Macros (1-8):",
+                                   "Master A4 (Hz):", "Fine Tune (cents):", "Polyphony Limit (0=Def):", "Stereo Voice Spread:",
+                                   "Voice Steal Priority:", "Mono Note Priority:", "Load Scala (.scl)...",
+                                   "Load Keyboard Map (.kbm)...", "Load AnaMark (.tun)...", "Reset to 12-TET"}) {
+            if (settingsTexts.contains(unread))
+                return fail(unread);
+        }
         txEd->setOverlayMode(3); // Interactive 6-Op FM Editor
         txEd->setOverlayMode(0);
 
