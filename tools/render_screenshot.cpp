@@ -28,6 +28,26 @@ void collectTexts(juce::Component& root, juce::StringArray& out) {
         collectTexts(*child, out);
 }
 
+template <typename T>
+void collectComponents(juce::Component& root, std::vector<T*>& out) {
+    if (auto* c = dynamic_cast<T*>(&root))
+        out.push_back(c);
+    for (auto* child : root.getChildren())
+        collectComponents(*child, out);
+}
+
+// Sends a mouse down and up to the widget itself, without its mouse listeners.
+void clickWidget(juce::Component& widget, juce::ModifierKeys mods) {
+    const juce::Point<float> pos(widget.getWidth() * 0.9f, widget.getHeight() * 0.5f);
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent e(juce::Desktop::getInstance().getMainMouseSource(), pos, mods,
+                             juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation,
+                             juce::MouseInputSource::defaultRotation, juce::MouseInputSource::defaultTiltX,
+                             juce::MouseInputSource::defaultTiltY, &widget, &widget, now, pos, now, 1, false);
+    widget.mouseDown(e);
+    widget.mouseUp(e);
+}
+
 bool runVerifyUiSuite() {
     auto fail = [](const char* msg) {
         std::cerr << "FAIL: " << msg << "\n";
@@ -370,6 +390,42 @@ bool runVerifyUiSuite() {
                 return fail(unread);
         }
         txEd->setOverlayMode(3); // Interactive 6-Op FM Editor
+
+        // A right-click or Alt-click on a TG trim slider or the DAC switch keeps the value.
+        const juce::ModifierKeys menuClicks[] = {juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                                 juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier)};
+        std::vector<tx802::MenuClickGuard<juce::Slider>*> trims;
+        collectComponents(*txEd, trims);
+        if (trims.size() != 8)
+            return fail("FM editor must show 8 guarded TG trim sliders");
+        const juce::ModifierKeys leftClick(juce::ModifierKeys::leftButtonModifier);
+        for (auto* trim : trims) {
+            for (const auto mods : menuClicks) {
+                trim->setValue(trim->proportionOfLengthToValue(0.3), juce::sendNotificationSync);
+                const double before = trim->getValue();
+                clickWidget(*trim, mods);
+                if (std::abs(trim->getValue() - before) > 1e-6)
+                    return fail("A menu click changed a TG trim slider");
+            }
+        }
+        const double trimBefore = trims[0]->getValue();
+        clickWidget(*trims[0], leftClick);
+        if (std::abs(trims[0]->getValue() - trimBefore) < 1e-6)
+            return fail("A left click must move a TG trim slider");
+        std::vector<tx802::MenuClickGuard<juce::ToggleButton>*> dacSwitches;
+        collectComponents(*txEd, dacSwitches);
+        if (dacSwitches.size() != 1)
+            return fail("Studio shelf must show one guarded DAC switch");
+        const bool dacBefore = dacSwitches[0]->getToggleState();
+        for (const auto mods : menuClicks) {
+            clickWidget(*dacSwitches[0], mods);
+            if (dacSwitches[0]->getToggleState() != dacBefore)
+                return fail("A menu click toggled the DAC switch");
+        }
+        clickWidget(*dacSwitches[0], leftClick);
+        if (dacSwitches[0]->getToggleState() == dacBefore)
+            return fail("A left click must toggle the DAC switch");
+        clickWidget(*dacSwitches[0], leftClick);
         txEd->setOverlayMode(0);
 
         if (txEd->panelKeyBoundsForTest(tx802::PanelKey::TG1)

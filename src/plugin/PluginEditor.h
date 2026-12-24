@@ -11,6 +11,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace tx802 {
 
@@ -111,6 +112,30 @@ public:
 private:
     juce::String title_;
     juce::String suffix_;
+};
+
+// Skips the widget's own handling of a right-click or Alt-click.
+// A mouse listener opens the parameter menu for that click.
+template <typename Widget>
+class MenuClickGuard final : public Widget {
+public:
+    using Widget::Widget;
+    void mouseDown(const juce::MouseEvent& e) override {
+        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (!menuClick_) Widget::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!menuClick_) Widget::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (!std::exchange(menuClick_, false)) Widget::mouseUp(e);
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) Widget::mouseDoubleClick(e);
+    }
+
+private:
+    bool menuClick_ = false;
 };
 
 // Knurled cylindrical hardware Pitch Bend / Modulation wheel in recessed well

@@ -47,7 +47,7 @@ private:
     juce::TextButton rebootBtn_{"REBOOT"};
     juce::TextButton clearLatchBtn_{"UNLATCH"};
     juce::TextButton fmEditBtn_{"FM EDIT"};
-    juce::ToggleButton dacToggle_{"PCM54HP 16-BIT"};
+    MenuClickGuard<juce::ToggleButton> dacToggle_{"PCM54HP 16-BIT"};
 
     PrecisionKnob masterGainKnob_{"VOLUME", "%", 1.0};
     PrecisionKnob stereoWidthKnob_{"WIDTH", "%", 1.0};
