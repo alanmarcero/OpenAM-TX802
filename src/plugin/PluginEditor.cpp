@@ -1216,9 +1216,21 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
         };
         cb.onClose = [this] { setOverlayMode(0); };
 
+        suite::ExtendedSettingsCapabilities caps;
+        caps.showQuality = false;
+        caps.showSafetyBuffer = false;
+        caps.showMulticore = false;
+        caps.showOpenGl = false;
+        caps.showAftertouchCurve = false;
+        caps.showPitchBendOverride = false;
+        caps.showMpe = false;
+        caps.showMacros = false;
+        caps.showTuningControls = false;
+        caps.showVoiceControls = false;
+        caps.showVoiceSpread = false;
         settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
             processor_.extendedSettings(), &processor_.midiCc(), &processor_.mtsClient(),
-            hwInfo, std::move(cb), "OpenAM-TX802");
+            hwInfo, std::move(cb), "OpenAM-TX802", caps);
         settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(processor_.extendedSettings().theme, juce::Colour(faceplate::kSilkRed)));
         addAndMakeVisible(*settingsDialog_);
     } else if (mode == 3) {
