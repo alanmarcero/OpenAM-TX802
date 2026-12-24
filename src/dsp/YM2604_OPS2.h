@@ -164,6 +164,7 @@ private:
     static std::array<double, 256> sPortaRateLut_;
     static std::array<double, 256> sPegRateLut_;
     static std::array<double, 256> sVolAttenLut_;
+    static std::array<uint8_t, 256> sAmAttenLut_;
     static std::array<uint8_t, 64> sLfoSin64_;
 
     // Sub-CPU protocol state machine

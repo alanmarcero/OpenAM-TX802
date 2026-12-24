@@ -374,6 +374,39 @@ static bool testDspRegressions() {
         }
     }
 
+    // LFO AM + EG bias follow XB223 $E4B5-$E4E1 and the $E4F2 log table (AMS 7 = 3000 counts = 70.55 dB):
+    // bias 128 -> 32/255 depth, a square LFO trough at AMD 255 -> 224/255, bias 255 -> full depth on both LFO halves.
+    {
+        auto amPeaks = [&](uint8_t amd, uint8_t bias) {
+            YM2604_OPS2 s;
+            setupCarrier(s, 0, 0);
+            s.setAuthenticDac16(false);
+            send(s, 0x30, {0x16, 0x80}); // 16.9 Hz square, LKS: -128 for the first 29.6 ms, then +127
+            send(s, 0x32, {0x26, 0x00});
+            send(s, 0x40, {3});
+            send(s, 0x4C, {1});
+            send(s, 0x41, {amd});
+            send(s, 0x52, {0, 0, bias, 0, 0});
+            send(s, 0x81, {0x00});
+            const int n = static_cast<int>(kSr * 0.06);
+            std::vector<float> l(static_cast<size_t>(n)), r(static_cast<size_t>(n));
+            s.renderBlock(l.data(), r.data(), n);
+            return std::array<float, 2>{peakRange(l, static_cast<size_t>(kSr * 0.004), static_cast<size_t>(kSr * 0.020)),
+                                        peakRange(l, static_cast<size_t>(kSr * 0.034), static_cast<size_t>(kSr * 0.020))};
+        };
+        const auto ref = amPeaks(0, 0);
+        const auto bias128 = amPeaks(0, 128);
+        const auto trough = amPeaks(255, 0);
+        const auto fullBias = amPeaks(255, 255);
+        auto relDb = [&](float pk) { return 20.0 * std::log10(std::max(1e-12f, pk) / ref[0]); };
+        if (std::abs(relDb(bias128[0]) + 8.84) > 0.3 || std::abs(relDb(trough[0]) + 61.97) > 0.5
+            || std::abs(relDb(fullBias[0]) + 70.55) > 0.5 || std::abs(relDb(fullBias[1]) + 70.55) > 0.5) {
+            std::cerr << "  FAIL: AM/EG bias law wrong (bias128=" << relDb(bias128[0]) << " dB, trough=" << relDb(trough[0])
+                      << " dB, bias255=" << relDb(fullBias[0]) << "/" << relDb(fullBias[1]) << " dB)\n";
+            return false;
+        }
+    }
+
     // $52 pitch bias adds to the 4096/oct note pitch word unscaled (XB223 $E439): $0555 = +4 semitones
     {
         YM2604_OPS2 s;
