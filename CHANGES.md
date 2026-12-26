@@ -1,5 +1,10 @@
 # OpenAM-TX802 changes
 
+## 1.1.5
+- Scaled the Extended Settings overlay cleanly inside compact and keyboard-hidden viewports so bottom controls never clip, and widened the `A>B` toolbar button.
+- Refreshed the FM Editor overlay live at 15 Hz from host automation and MIDI CC changes, and guarded shelf and overlay buttons against right-click and Alt-click activation.
+- Direct value entry parses formatted parameter values, popup menus anchor to their target controls, and resetting to default clears active MIDI CC overrides.
+
 ## 1.1.4
 - Right-click and Alt-click on a toolbar button or the master volume do nothing. Before, they ran the button, moved the volume to the pointer or reset it to 0 dB.
 
