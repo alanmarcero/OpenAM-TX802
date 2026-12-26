@@ -101,11 +101,14 @@ public:
     PrecisionKnob(const juce::String& title, const juce::String& suffix, double defaultVal = 1.0);
 
     std::function<void()> onRightClick;
+    std::function<void()> onDoubleClickReset;
     std::function<void(bool)> onHoverChanged;
     std::function<double()> displayValueGetter;
 
     void paint(juce::Graphics& g) override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
     void mouseEnter(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent& e) override;
 
@@ -120,18 +123,26 @@ template <typename Widget>
 class MenuClickGuard final : public Widget {
 public:
     using Widget::Widget;
+    std::function<void()> onDoubleClickReset;
+
     void mouseDown(const juce::MouseEvent& e) override {
-        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        menuClick_ = e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown();
         if (!menuClick_) Widget::mouseDown(e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
         if (!menuClick_) Widget::mouseDrag(e);
     }
     void mouseUp(const juce::MouseEvent& e) override {
+        if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) {
+            menuClick_ = false;
+            return;
+        }
         if (!std::exchange(menuClick_, false)) Widget::mouseUp(e);
     }
     void mouseDoubleClick(const juce::MouseEvent& e) override {
-        if (!e.mods.isPopupMenu() && !e.mods.isAltDown()) Widget::mouseDoubleClick(e);
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) return;
+        if (onDoubleClickReset) onDoubleClickReset();
+        Widget::mouseDoubleClick(e);
     }
 
 private:
@@ -143,10 +154,15 @@ class HardwareWheel : public juce::Slider {
 public:
     HardwareWheel(juce::Colour accentCol, bool bipolarCenter);
     void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
 
 private:
     juce::Colour accentCol_;
     bool bipolarCenter_ = false;
+    bool ignoredClick_ = false;
 };
 
 class StudioShelf;

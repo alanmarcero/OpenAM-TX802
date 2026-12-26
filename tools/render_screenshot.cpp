@@ -447,7 +447,7 @@ bool runVerifyUiSuite() {
             return fail("A left click must toggle the DAC switch");
         clickWidget(*dacSwitches[0], leftClick);
 
-        // Direct value entry formats & parses human units (e.g. "50%" or "50" -> 0.50f, not 1.50f).
+        // Direct value entry formats & parses human units, and every parameter round-trips getText <-> getValueForText & "0".
         if (auto* p = proc.apvts().getParameter("masterGain"))
             p->setValueNotifyingHost(p->convertTo0to1(1.0f));
         if (proc.midiCc().formattedValueFor("masterGain") != "100%")
@@ -459,6 +459,69 @@ bool runVerifyUiSuite() {
             || std::abs(proc.apvts().getRawParameterValue("masterGain")->load()) > 0.01f)
             return fail("setParamFromText(masterGain, 0) must set 0%");
         proc.midiCc().setParamFromText("masterGain", "100%");
+
+        for (auto* baseParam : proc.getParameters()) {
+            auto* rp = dynamic_cast<juce::RangedAudioParameter*>(baseParam);
+            if (rp == nullptr) continue;
+            for (const float step : {0.0f, 0.25f, 0.5f, 1.0f}) {
+                const auto txt = rp->getText(step, 64).trim();
+                const float parsed = rp->getValueForText(txt);
+                if (!std::isfinite(parsed) || rp->getText(std::clamp(parsed, 0.0f, 1.0f), 64).trim() != txt)
+                    return fail(("Parameter text round-trip failed: " + rp->paramID + " (" + txt + ")").toRawUTF8());
+            }
+            if (!std::isfinite(rp->getValueForText("0")))
+                return fail(("Parameter bare '0' parse failed: " + rp->paramID).toRawUTF8());
+        }
+
+        // Reset to default & double-click reset must clear active MIDI CC override even when host value is already at default.
+        proc.midiCc().assignCc("masterGain", 7);
+        proc.midiCc().applyCc(7, 0);
+        if (std::abs(proc.midiCc().valueFor("masterGain")) > 0.02f)
+            return fail("CC7=0 must override masterGain to 0");
+        proc.midiCc().resetParamToDefault("masterGain");
+        if (std::abs(proc.midiCc().valueFor("masterGain") - 1.0f) > 0.02f)
+            return fail("resetParamToDefault must clear CC override even when host value is already 1.0");
+        proc.midiCc().applyCc(7, 0);
+        proc.midiCc().clearOverride("masterGain");
+        if (std::abs(proc.midiCc().valueFor("masterGain") - 1.0f) > 0.02f)
+            return fail("clearOverride must restore default host value 1.0");
+        proc.midiCc().assignCc("masterGain", -1);
+
+        // MiniKeyboard ignores right-click/Alt-click down and secondary right-button mouseUp, and releases on off-keybed drag.
+        {
+            std::vector<tx802::MiniKeyboard*> kbs;
+            collectComponents(*txEd, kbs);
+            if (kbs.size() != 1)
+                return fail("Editor must expose MiniKeyboard");
+            auto* kb = kbs[0];
+            int noteEvents = 0;
+            int lastNote = -1;
+            bool lastOn = false;
+            auto prevCb = kb->onNoteEvent;
+            kb->onNoteEvent = [&](int n, bool on, int) { ++noteEvents; lastNote = n; lastOn = on; };
+            const auto keyPt = kb->getLocalBounds().getCentre().toFloat();
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            auto mkEv = [&](juce::Point<float> pt, juce::ModifierKeys m) {
+                return juce::MouseEvent(src, pt, m, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, kb, kb,
+                                        juce::Time::getCurrentTime(), pt, juce::Time::getCurrentTime(), 1, false);
+            };
+            kb->mouseDown(mkEv(keyPt, juce::ModifierKeys::rightButtonModifier));
+            kb->mouseDown(mkEv(keyPt, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier)));
+            if (noteEvents != 0)
+                return fail("MiniKeyboard must ignore right-click and Alt-click");
+            kb->mouseDown(mkEv(keyPt, juce::ModifierKeys::leftButtonModifier));
+            if (!lastOn || lastNote < 0)
+                return fail("MiniKeyboard left-click must trigger Note-On");
+            const int held = lastNote;
+            kb->mouseUp(mkEv(keyPt, juce::ModifierKeys::rightButtonModifier));
+            if (!lastOn || lastNote != held)
+                return fail("Secondary right-button mouseUp must not release held left-button key");
+            kb->mouseDrag(mkEv({-20.0f, -20.0f}, juce::ModifierKeys::leftButtonModifier));
+            if (lastOn || lastNote != held)
+                return fail("Off-keybed glissando drag must release active mouse note");
+            kb->mouseUp(mkEv({-20.0f, -20.0f}, juce::ModifierKeys::leftButtonModifier));
+            kb->onNoteEvent = std::move(prevCb);
+        }
 
         // All three overlays (Browser, Settings, FM Editor) keep every control on screen across zoom steps & keyboard state.
         for (const float scale : {1.0f, 0.75f, 0.5f}) {

@@ -573,6 +573,16 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
                     midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.25);
                 }
                 break;
+            case UiCmd::Type::StopTestChord:
+                if (testChordActive_) {
+                    for (uint8_t n : kTestChordNotes) {
+                        if (board_.isRomLoaded()) board_.sendMidiNoteOff(0, n);
+                        activeMidiNotes_[n] = false;
+                    }
+                    testChordActive_ = false;
+                    testChordRemainingSamples_ = 0;
+                }
+                break;
             case UiCmd::Type::SetVoiceParam:
                 board_.setTgVoiceParam(cmd.a, cmd.b, static_cast<TX802Board::VoiceField>(cmd.c), static_cast<uint8_t>(cmd.d));
                 patchDirty_.store(true, std::memory_order_relaxed);
@@ -1154,6 +1164,10 @@ void OpenAMTX802Processor::midiPanic() {
 
 void OpenAMTX802Processor::triggerTestChord() {
     enqueueUiCmd({UiCmd::Type::TestChord, 0, 0, 0, 0});
+}
+
+void OpenAMTX802Processor::stopTestChord() {
+    enqueueUiCmd({UiCmd::Type::StopTestChord, 0, 0, 0, 0});
 }
 
 void OpenAMTX802Processor::sendVirtualMidiNote(int midiNote, bool isOn, int velocity) {

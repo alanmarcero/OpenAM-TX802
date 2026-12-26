@@ -76,6 +76,7 @@ public:
     void clearLatchedKeys();
     void reboot(bool holdDiag89);
     void triggerTestChord();
+    void stopTestChord();
     void sendVirtualMidiNote(int midiNote, bool isOn, int velocity = 108);
     void sendVirtualPitchBend(int value14Bit);
     void sendVirtualModWheel(int value7Bit);
@@ -185,6 +186,7 @@ private:
             ModWheel,
             Panic,
             TestChord,
+            StopTestChord,
             SetVoiceParam,
             CopyOp,
             SwapOp,

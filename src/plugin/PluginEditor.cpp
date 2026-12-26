@@ -185,6 +185,17 @@ void PrecisionKnob::mouseDown(const juce::MouseEvent& e) {
     juce::Slider::mouseDown(e);
 }
 
+void PrecisionKnob::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) return;
+    juce::Slider::mouseUp(e);
+}
+
+void PrecisionKnob::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) return;
+    if (onDoubleClickReset) onDoubleClickReset();
+    juce::Slider::mouseDoubleClick(e);
+}
+
 void PrecisionKnob::mouseEnter(const juce::MouseEvent& e) {
     juce::Slider::mouseEnter(e);
     if (onHoverChanged) onHoverChanged(true);
@@ -302,6 +313,28 @@ void HardwareWheel::paint(juce::Graphics& g) {
     juce::ignoreUnused(bipolarCenter_, accentCol_);
 }
 
+void HardwareWheel::mouseDown(const juce::MouseEvent& e) {
+    ignoredClick_ = e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown();
+    if (!ignoredClick_) juce::Slider::mouseDown(e);
+}
+
+void HardwareWheel::mouseDrag(const juce::MouseEvent& e) {
+    if (!ignoredClick_) juce::Slider::mouseDrag(e);
+}
+
+void HardwareWheel::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) {
+        ignoredClick_ = false;
+        return;
+    }
+    if (!std::exchange(ignoredClick_, false)) juce::Slider::mouseUp(e);
+}
+
+void HardwareWheel::mouseDoubleClick(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown()) return;
+    juce::Slider::mouseDoubleClick(e);
+}
+
 // ============================================================================
 // HardwareKeyButton
 // ============================================================================
@@ -350,7 +383,7 @@ void HardwareKeyButton::mouseDown(const juce::MouseEvent& e) {
 }
 
 void HardwareKeyButton::mouseUp(const juce::MouseEvent& e) {
-    if (e.mods.isRightButtonDown()) return;
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()) return;
     if (pressed_) {
         pressed_ = false;
         if (auto* p = getParentComponent()) p->repaint();
@@ -790,6 +823,7 @@ public:
             row.slider.setSliderStyle(juce::Slider::LinearHorizontal);
             row.slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 18);
             row.slider.setDoubleClickReturnValue(true, 1.0);
+            row.slider.onDoubleClickReset = [this, id] { proc_.midiCc().clearOverride(id); };
             row.slider.setTooltip("TG " + juce::String(t + 1) + " Volume Trim (right-click or Alt-click for Lock / MIDI CC / Value)");
             row.slider.setScrollWheelEnabled(scrollWheelEnabled);
             row.slider.addMouseListener(this, false);
@@ -1052,6 +1086,8 @@ OpenAMTX802Editor::OpenAMTX802Editor(OpenAMTX802Processor& p)
 OpenAMTX802Editor::~OpenAMTX802Editor() {
     stopTimer();
     releaseQwertyNotes();
+    if (rack_) rack_->clearKeyboardNotes();
+    processor_.stopTestChord();
     setLookAndFeel(nullptr);
 }
 
@@ -1071,6 +1107,11 @@ void OpenAMTX802Editor::updateAspectConstraints() {
 
 void OpenAMTX802Editor::setKeyboardVisible(bool visible) {
     if (keyboardVisible_ == visible) return;
+    if (!visible) {
+        releaseQwertyNotes();
+        if (rack_) rack_->clearKeyboardNotes();
+        processor_.stopTestChord();
+    }
     keyboardVisible_ = visible;
     if (rack_) rack_->setKeyboardVisible(visible);
     if (toolbar_) toolbar_->setKeyboardVisibleState(visible);
@@ -1141,6 +1182,12 @@ void OpenAMTX802Editor::updateHoverParam(const juce::String& paramId, const juce
 }
 
 void OpenAMTX802Editor::setOverlayMode(int mode) {
+    if (activeOverlay_ == 1 && mode != 1)
+        processor_.stopTestChord();
+    if (mode != 0) {
+        releaseQwertyNotes();
+        if (rack_) rack_->clearKeyboardNotes();
+    }
     activeOverlay_ = mode;
     if (patchBrowser_) patchBrowser_->setVisible(false);
     if (settingsDialog_) settingsDialog_->setVisible(false);
@@ -1154,6 +1201,7 @@ void OpenAMTX802Editor::setOverlayMode(int mode) {
             refreshFromProcessor();
         };
         cb.onAutoAudition = [this] { processor_.triggerTestChord(); };
+        cb.onStopAudition = [this] { processor_.stopTestChord(); };
         cb.onSavePatch = [this](const juce::String& name, const juce::String& cat) {
             processor_.saveCurrentUserPatch(name, cat);
             refreshFromProcessor();
@@ -1343,18 +1391,24 @@ void OpenAMTX802Editor::focusLost(FocusChangeType) {
 }
 
 bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
+    const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    if (modalOpen)
+        return false;
+    const bool textInputActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
         if (activeOverlay_ != 0) { setOverlayMode(0); return true; }
         if (rack_) rack_->clearKeyboardNotes();
         releaseQwertyNotes();
+        processor_.stopTestChord();
         processor_.midiPanic();
         return true;
     }
-    if (activeOverlay_ != 0)
+    if (activeOverlay_ != 0 || textInputActive)
         return false;
     if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z')) {
         if (key.getModifiers().isShiftDown()) processor_.performRedo();
-        else processor_.performUndo();
+        if (!key.getModifiers().isShiftDown()) processor_.performUndo();
         refreshFromProcessor();
         return true;
     }
@@ -1388,15 +1442,6 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
 }
 
 bool OpenAMTX802Editor::keyStateChanged(bool) {
-    const auto mods = juce::ModifierKeys::getCurrentModifiers();
-    if (activeOverlay_ != 0 || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
-        releaseQwertyNotes();
-        return false;
-    }
-    const bool qwertyOn = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
-                       || processor_.extendedSettings().qwertyCaptureEnabled;
-    if (!qwertyOn)
-        return false;
     static constexpr int keys[] = {'Z','S','X','D','C','V','G','B','H','N','J','M',','};
     for (int kc : keys) {
         int note = qwertyKeyToMidiNote(kc);
@@ -1405,6 +1450,16 @@ bool OpenAMTX802Editor::keyStateChanged(bool) {
             if (rack_) rack_->setExternalNoteHighlight(note, false);
             processor_.sendVirtualMidiNote(note, false, 0);
         }
+    }
+    const auto mods = juce::ModifierKeys::getCurrentModifiers();
+    const bool textOrModalActive =
+        dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr
+        || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    const bool qwertyOn = (processor_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+                       || processor_.extendedSettings().qwertyCaptureEnabled;
+    if (activeOverlay_ != 0 || textOrModalActive || !qwertyOn
+        || mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) {
+        releaseQwertyNotes();
     }
     return false;
 }

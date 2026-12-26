@@ -94,6 +94,8 @@ void MiniKeyboard::clearAllNotes() {
 }
 
 void MiniKeyboard::mouseDown(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     int vel = 104;
     int note = hitTestNote(e.position, vel);
     if (note >= 0) {
@@ -105,6 +107,8 @@ void MiniKeyboard::mouseDown(const juce::MouseEvent& e) {
 }
 
 void MiniKeyboard::mouseDrag(const juce::MouseEvent& e) {
+    if (e.mods.isPopupMenu() || e.mods.isAltDown() || e.mods.isMiddleButtonDown())
+        return;
     int vel = 104;
     int note = hitTestNote(e.position, vel);
     if (note != currentMouseNote_) {
@@ -121,7 +125,9 @@ void MiniKeyboard::mouseDrag(const juce::MouseEvent& e) {
     }
 }
 
-void MiniKeyboard::mouseUp(const juce::MouseEvent&) {
+void MiniKeyboard::mouseUp(const juce::MouseEvent& e) {
+    if (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown())
+        return;
     if (currentMouseNote_ >= 0) {
         activeNotes_[static_cast<size_t>(currentMouseNote_)] = false;
         if (onNoteEvent) onNoteEvent(currentMouseNote_, false, 0);

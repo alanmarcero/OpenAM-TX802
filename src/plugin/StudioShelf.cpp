@@ -95,6 +95,7 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
         return static_cast<double>(processor_.midiCc().valueFor("masterGain"));
     };
     masterGainKnob_.onRightClick = [this] { processor_.midiCc().showMenu("masterGain", masterGainKnob_); };
+    masterGainKnob_.onDoubleClickReset = [this] { processor_.midiCc().clearOverride("masterGain"); };
     masterGainKnob_.onHoverChanged = [this](bool h) {
         if (h) owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)");
         else owner_.hoverBar_.clearInfo();
@@ -110,6 +111,7 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
         return static_cast<double>(processor_.midiCc().valueFor("stereoWidth"));
     };
     stereoWidthKnob_.onRightClick = [this] { processor_.midiCc().showMenu("stereoWidth", stereoWidthKnob_); };
+    stereoWidthKnob_.onDoubleClickReset = [this] { processor_.midiCc().clearOverride("stereoWidth"); };
     stereoWidthKnob_.onHoverChanged = [this](bool h) {
         if (h) owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)");
         else owner_.hoverBar_.clearInfo();
@@ -165,7 +167,13 @@ void StudioShelf::setKeyboardVisible(bool visible) {
     resized();
 }
 
-void StudioShelf::clearKeyboardNotes() { miniKeyboard_.clearAllNotes(); }
+void StudioShelf::clearKeyboardNotes() {
+    miniKeyboard_.clearAllNotes();
+    if (std::abs(pitchWheel_.getValue() - 8192.0) > 0.5) {
+        pitchWheel_.setValue(8192.0, juce::dontSendNotification);
+        processor_.sendVirtualPitchBend(8192);
+    }
+}
 
 void StudioShelf::setExternalNoteHighlight(int note, bool on) {
     miniKeyboard_.setExternalNoteHighlight(note, on);

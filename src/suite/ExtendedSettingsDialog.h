@@ -577,21 +577,23 @@ private:
                 "SHA-256: " + hwInfo_.sha256 + "\n"
                 "Telemetry: " + hwInfo_.dspTelemetry;
             auto *romLbl = new juce::Label({}, details);
-            romLbl->setBounds(rx, 36, 350, 140);
+            romLbl->setFont(juce::FontOptions(12.0f));
+            romLbl->setJustificationType(juce::Justification::topLeft);
+            romLbl->setBounds(rx, 34, 350, 164);
             page->addAndMakeVisible(romLbl);
 
             auto *brBtn = new MenuGuard<juce::TextButton>("Load ROM...");
-            brBtn->setBounds(rx, 184, 105, 24);
+            brBtn->setBounds(rx, 204, 105, 24);
             brBtn->onClick = [this]() { if (hwInfo_.onBrowseRom) hwInfo_.onBrowseRom(); };
             page->addAndMakeVisible(brBtn);
 
             auto *bkBtn = new MenuGuard<juce::TextButton>("Backup NVRAM");
-            bkBtn->setBounds(rx + 112, 184, 112, 24);
+            bkBtn->setBounds(rx + 112, 204, 112, 24);
             bkBtn->onClick = [this]() { if (hwInfo_.onBackupNvram) hwInfo_.onBackupNvram(); };
             page->addAndMakeVisible(bkBtn);
 
             auto *rsBtn = new MenuGuard<juce::TextButton>("Restore NVRAM");
-            rsBtn->setBounds(rx + 230, 184, 112, 24);
+            rsBtn->setBounds(rx + 230, 204, 112, 24);
             rsBtn->onClick = [this]() { if (hwInfo_.onRestoreNvram) hwInfo_.onRestoreNvram(); };
             page->addAndMakeVisible(rsBtn);
         }
@@ -696,8 +698,18 @@ private:
     ExtendedSettingsCapabilities caps_;
     ToolbarTheme theme_;
 
+    class GuardedTabs final : public juce::TabbedComponent
+    {
+    public:
+        using juce::TabbedComponent::TabbedComponent;
+        juce::TabBarButton *createTabButton(const juce::String &tabName, int) override
+        {
+            return new MenuGuard<juce::TabBarButton>(tabName, getTabbedButtonBar());
+        }
+    };
+
     MenuGuard<juce::TextButton> closeBtn_;
-    juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
+    GuardedTabs tabs_{juce::TabbedButtonBar::TabsAtTop};
     std::unique_ptr<juce::FileChooser> fileChooser_;
 };
 
