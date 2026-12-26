@@ -48,16 +48,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAMTX802Processor::create
     auto pctFmt = [](float v, int) {
         return juce::String(static_cast<int>(std::round(v * 100.0f))) + "%";
     };
+    auto pctParse = [](const juce::String& s) {
+        return s.trim().trimCharactersAtEnd("% ").getFloatValue() * 0.01f;
+    };
 
     auto masterGrp = std::make_unique<juce::AudioProcessorParameterGroup>("master", "Master & Hardware", "|");
     masterGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"masterGain", 1}, "Master Volume",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction(pctFmt)
+            .withValueFromStringFunction(pctParse)));
     masterGrp->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{"stereoWidth", 1}, "Stereo Mix Width",
         juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction(pctFmt)
+            .withValueFromStringFunction(pctParse)));
     masterGrp->addChild(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{"authenticDac", 1}, "PCM54HP 16-Bit DAC", true));
     layout.add(std::move(masterGrp));
@@ -68,7 +75,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout OpenAMTX802Processor::create
             juce::ParameterID{"tg" + juce::String(t) + "_vol", 1},
             "TG " + juce::String(t) + " Volume Trim",
             juce::NormalisableRange<float>(0.0f, 1.5f, 0.01f), 1.0f,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction(pctFmt)));
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction(pctFmt)
+                .withValueFromStringFunction(pctParse)));
     }
     layout.add(std::move(tgGrp));
     return layout;

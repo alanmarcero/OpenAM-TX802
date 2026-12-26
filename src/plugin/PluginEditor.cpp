@@ -644,6 +644,7 @@ public:
         addAndMakeVisible(titleLbl_);
 
         closeBtn_.setButtonText("Close");
+        closeBtn_.setTooltip("Close the 6-Operator FM Voice Editor");
         closeBtn_.onClick = [this] { if (onClose_) onClose_(); };
         addAndMakeVisible(closeBtn_);
 
@@ -651,14 +652,17 @@ public:
             tgSel_.addItem("TG " + juce::String(t), t);
             copyTgDst_.addItem("-> TG " + juce::String(t), t);
         }
+        tgSel_.setTooltip("Select active Tone Generator (TG 1-8) to inspect and edit");
         tgSel_.setSelectedId(activeTg_ + 1, juce::dontSendNotification);
         tgSel_.onChange = [this] { activeTg_ = std::clamp(tgSel_.getSelectedId() - 1, 0, 7); syncFromBoard(); };
         addAndMakeVisible(tgSel_);
 
+        copyTgDst_.setTooltip("Destination Tone Generator for Copy TG / Swap TG");
         copyTgDst_.setSelectedId(2, juce::dontSendNotification);
         addAndMakeVisible(copyTgDst_);
 
         copyTgBtn_.setButtonText("Copy TG");
+        copyTgBtn_.setTooltip("Copy active TG voice buffer into destination TG");
         copyTgBtn_.onClick = [this] {
             proc_.copyTgVoice(activeTg_, std::clamp(copyTgDst_.getSelectedId() - 1, 0, 7));
             syncFromBoard();
@@ -666,6 +670,7 @@ public:
         addAndMakeVisible(copyTgBtn_);
 
         swapTgBtn_.setButtonText("Swap TG");
+        swapTgBtn_.setTooltip("Swap active TG voice buffer with destination TG");
         swapTgBtn_.onClick = [this] {
             proc_.swapTgVoices(activeTg_, std::clamp(copyTgDst_.getSelectedId() - 1, 0, 7));
             syncFromBoard();
@@ -677,6 +682,7 @@ public:
         algSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
         algSlider_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 36, 20);
         algSlider_.setRange(1.0, 32.0, 1.0);
+        algSlider_.setTooltip("FM Algorithm topology (1-32)");
         algSlider_.setScrollWheelEnabled(scrollWheelEnabled);
         algSlider_.onValueChange = [this] {
             if (suppress_) return;
@@ -691,6 +697,7 @@ public:
         fbSlider_.setSliderStyle(juce::Slider::LinearHorizontal);
         fbSlider_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 36, 20);
         fbSlider_.setRange(0.0, 7.0, 1.0);
+        fbSlider_.setTooltip("Operator self-feedback level (0-7)");
         fbSlider_.setScrollWheelEnabled(scrollWheelEnabled);
         fbSlider_.onValueChange = [this] {
             if (suppress_) return;
@@ -704,12 +711,15 @@ public:
             opSrcBox_.addItem("OP " + juce::String(opNum), opNum);
             opDstBox_.addItem("OP " + juce::String(opNum), opNum);
         }
+        opSrcBox_.setTooltip("Source operator for Copy Op / Swap Op");
+        opDstBox_.setTooltip("Destination operator for Copy Op / Swap Op");
         opSrcBox_.setSelectedId(1, juce::dontSendNotification);
         opDstBox_.setSelectedId(2, juce::dontSendNotification);
         addAndMakeVisible(opSrcBox_);
         addAndMakeVisible(opDstBox_);
 
         copyOpBtn_.setButtonText("Copy Op");
+        copyOpBtn_.setTooltip("Copy source operator parameters into destination operator");
         copyOpBtn_.onClick = [this] {
             int s = 6 - opSrcBox_.getSelectedId();
             int d = 6 - opDstBox_.getSelectedId();
@@ -719,6 +729,7 @@ public:
         addAndMakeVisible(copyOpBtn_);
 
         swapOpBtn_.setButtonText("Swap Op");
+        swapOpBtn_.setTooltip("Swap parameters between source and destination operators");
         swapOpBtn_.onClick = [this] {
             int a = 6 - opSrcBox_.getSelectedId();
             int b = 6 - opDstBox_.getSelectedId();
@@ -731,7 +742,9 @@ public:
         for (int i = 0; i < 6; ++i) {
             auto& r = opRows_[static_cast<size_t>(i)];
             const int romIdx = 5 - i;
-            r.enable.setButtonText("OP" + juce::String(i + 1));
+            const auto opLabel = "OP" + juce::String(i + 1);
+            r.enable.setButtonText(opLabel);
+            r.enable.setTooltip("Enable or mute " + opLabel);
             r.enable.onClick = [this] {
                 if (suppress_) return;
                 uint8_t mask = 0;
@@ -744,10 +757,12 @@ public:
             };
             addAndMakeVisible(r.enable);
 
-            auto setupS = [this, romIdx, scrollWheelEnabled](juce::Slider& s, double lo, double hi, TX802Board::VoiceField field) {
+            auto setupS = [this, romIdx, scrollWheelEnabled](juce::Slider& s, double lo, double hi,
+                                                             TX802Board::VoiceField field, const juce::String& tip) {
                 s.setSliderStyle(juce::Slider::LinearHorizontal);
                 s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 34, 18);
                 s.setRange(lo, hi, 1.0);
+                s.setTooltip(tip);
                 s.setScrollWheelEnabled(scrollWheelEnabled);
                 s.onValueChange = [this, romIdx, field, &s] {
                     if (suppress_) return;
@@ -756,11 +771,11 @@ public:
                 s.onDragEnd = [this] { proc_.pushUndoSnapshot(); };
                 addAndMakeVisible(s);
             };
-            setupS(r.ol, 0.0, 99.0, TX802Board::VoiceField::OpOl);
-            setupS(r.fc, 0.0, 31.0, TX802Board::VoiceField::OpFc);
-            setupS(r.ff, 0.0, 99.0, TX802Board::VoiceField::OpFf);
-            setupS(r.r1, 0.0, 99.0, TX802Board::VoiceField::OpR1);
-            setupS(r.r4, 0.0, 99.0, TX802Board::VoiceField::OpR4);
+            setupS(r.ol, 0.0, 99.0, TX802Board::VoiceField::OpOl, opLabel + " Output Level (0-99)");
+            setupS(r.fc, 0.0, 31.0, TX802Board::VoiceField::OpFc, opLabel + " Coarse Frequency (0-31)");
+            setupS(r.ff, 0.0, 99.0, TX802Board::VoiceField::OpFf, opLabel + " Fine Frequency (0-99)");
+            setupS(r.r1, 0.0, 99.0, TX802Board::VoiceField::OpR1, opLabel + " Envelope Attack Rate R1 (0-99)");
+            setupS(r.r4, 0.0, 99.0, TX802Board::VoiceField::OpR4, opLabel + " Envelope Release Rate R4 (0-99)");
         }
 
         // TG 1..8 Volume Trim sliders (APVTS automatable + right-click CC/Lock!)
@@ -775,6 +790,7 @@ public:
             row.slider.setSliderStyle(juce::Slider::LinearHorizontal);
             row.slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 18);
             row.slider.setDoubleClickReturnValue(true, 1.0);
+            row.slider.setTooltip("TG " + juce::String(t + 1) + " Volume Trim (right-click or Alt-click for Lock / MIDI CC / Value)");
             row.slider.setScrollWheelEnabled(scrollWheelEnabled);
             row.slider.addMouseListener(this, false);
             addAndMakeVisible(row.slider);
@@ -807,6 +823,22 @@ public:
         }
         for (auto& r : tgTrim_)
             r.slider.setScrollWheelEnabled(en);
+    }
+
+    bool isAnySliderDragging() const {
+        if (algSlider_.isMouseButtonDown() || fbSlider_.isMouseButtonDown())
+            return true;
+        for (const auto& r : opRows_) {
+            if (r.ol.isMouseButtonDown() || r.fc.isMouseButtonDown() || r.ff.isMouseButtonDown()
+                || r.r1.isMouseButtonDown() || r.r4.isMouseButtonDown())
+                return true;
+        }
+        return false;
+    }
+
+    void syncFromBoardIfIdle() {
+        if (!isAnySliderDragging())
+            syncFromBoard();
     }
 
     void syncFromBoard() {
@@ -907,8 +939,8 @@ public:
 
 private:
     struct OpRow {
-        juce::ToggleButton enable;
-        juce::Slider ol, fc, ff, r1, r4;
+        suite::MenuGuard<juce::ToggleButton> enable;
+        suite::MenuGuard<juce::Slider> ol, fc, ff, r1, r4;
     };
     struct TgTrimRow {
         juce::String id;
@@ -923,9 +955,9 @@ private:
     bool suppress_ = false;
 
     juce::Label titleLbl_, algLbl_, fbLbl_;
-    juce::TextButton closeBtn_, copyTgBtn_, swapTgBtn_, copyOpBtn_, swapOpBtn_;
+    suite::MenuGuard<juce::TextButton> closeBtn_, copyTgBtn_, swapTgBtn_, copyOpBtn_, swapOpBtn_;
     juce::ComboBox tgSel_, copyTgDst_, opSrcBox_, opDstBox_;
-    juce::Slider algSlider_, fbSlider_;
+    suite::MenuGuard<juce::Slider> algSlider_, fbSlider_;
     std::array<OpRow, 6> opRows_;
     std::array<TgTrimRow, 8> tgTrim_;
 };
@@ -1101,7 +1133,7 @@ void OpenAMTX802Editor::updateThemeAndSettings() {
 void OpenAMTX802Editor::updateHoverParam(const juce::String& paramId, const juce::String& desc) {
     auto* param = processor_.apvts().getParameter(paramId);
     if (!param) return;
-    const juce::String valStr = param->getCurrentValueAsText();
+    const juce::String valStr = processor_.midiCc().formattedValueFor(paramId);
     const int cc = processor_.midiCc().assignment(paramId);
     const bool locked = processor_.midiCc().isLocked(paramId);
     const bool learning = processor_.midiCc().isLearning(paramId);
@@ -1386,6 +1418,8 @@ void OpenAMTX802Editor::timerCallback() {
 void OpenAMTX802Editor::refreshFromProcessor() {
     snap_ = processor_.getUiSnapshot();
     if (rack_) rack_->updateFromSnapshot(snap_, statusBanner_);
+    if (fmOverlay_ && fmOverlay_->isVisible())
+        fmOverlay_->syncFromBoardIfIdle();
     if (toolbar_) {
         const auto& ext = processor_.extendedSettings();
         toolbar_->setPatchDisplay(processor_.currentPatchDisplayName(), processor_.isPatchDirty());
@@ -1454,19 +1488,20 @@ void OpenAMTX802Editor::resized() {
     }
 
     const auto overlayBounds = b.reduced(16, 10);
-    if (settingsDialog_ && settingsDialog_->isVisible()) settingsDialog_->setBounds(overlayBounds);
-    // The browser and FM editor place rows at fixed offsets and need 414 and 446 px of height.
-    // When the area is shorter, they scale down like the rack so that every row stays visible.
-    auto fitOverlay = [&overlayBounds](juce::Component& overlay, int fullH) {
-        const float sc = std::clamp(static_cast<float>(overlayBounds.getHeight()) / static_cast<float>(fullH), 0.1f, 1.0f);
+    // All overlays place controls at fixed offsets and scale down cleanly when the content area is compact.
+    auto fitOverlay = [&overlayBounds](juce::Component& overlay, int minW, int minH) {
+        const float sx = static_cast<float>(overlayBounds.getWidth()) / static_cast<float>(minW);
+        const float sy = static_cast<float>(overlayBounds.getHeight()) / static_cast<float>(minH);
+        const float sc = std::clamp(std::min(sx, sy), 0.1f, 1.0f);
         overlay.setTransform(juce::AffineTransform());
         overlay.setBounds(0, 0, juce::roundToInt(static_cast<float>(overlayBounds.getWidth()) / sc),
                           juce::roundToInt(static_cast<float>(overlayBounds.getHeight()) / sc));
         overlay.setTransform(juce::AffineTransform::scale(sc).translated(static_cast<float>(overlayBounds.getX()),
                                                                          static_cast<float>(overlayBounds.getY())));
     };
-    if (patchBrowser_ && patchBrowser_->isVisible()) fitOverlay(*patchBrowser_, 414);
-    if (fmOverlay_ && fmOverlay_->isVisible()) fitOverlay(*fmOverlay_, 446);
+    if (patchBrowser_ && patchBrowser_->isVisible()) fitOverlay(*patchBrowser_, 860, 414);
+    if (settingsDialog_ && settingsDialog_->isVisible()) fitOverlay(*settingsDialog_, 740, 436);
+    if (fmOverlay_ && fmOverlay_->isVisible()) fitOverlay(*fmOverlay_, 860, 446);
 
     if (getWidth() > 0 && getHeight() > 0) {
         const float sc = static_cast<float>(getWidth()) / static_cast<float>(kFaceplateW);

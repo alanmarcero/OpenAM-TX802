@@ -447,19 +447,33 @@ bool runVerifyUiSuite() {
             return fail("A left click must toggle the DAC switch");
         clickWidget(*dacSwitches[0], leftClick);
 
-        // The browser and FM editor keep every control on screen at 100% and 75%, with and without the keyboard.
-        for (const float scale : {1.0f, 0.75f}) {
+        // Direct value entry formats & parses human units (e.g. "50%" or "50" -> 0.50f, not 1.50f).
+        if (auto* p = proc.apvts().getParameter("masterGain"))
+            p->setValueNotifyingHost(p->convertTo0to1(1.0f));
+        if (proc.midiCc().formattedValueFor("masterGain") != "100%")
+            return fail("formattedValueFor(masterGain) at 1.0 must be 100%");
+        if (!proc.midiCc().setParamFromText("masterGain", "50%")
+            || std::abs(proc.apvts().getRawParameterValue("masterGain")->load() - 0.50f) > 0.02f)
+            return fail("setParamFromText(masterGain, 50%) must set 0.50");
+        if (!proc.midiCc().setParamFromText("masterGain", "0")
+            || std::abs(proc.apvts().getRawParameterValue("masterGain")->load()) > 0.01f)
+            return fail("setParamFromText(masterGain, 0) must set 0%");
+        proc.midiCc().setParamFromText("masterGain", "100%");
+
+        // All three overlays (Browser, Settings, FM Editor) keep every control on screen across zoom steps & keyboard state.
+        for (const float scale : {1.0f, 0.75f, 0.5f}) {
             for (const bool keyboard : {true, false}) {
                 txEd->applyScale(scale);
                 txEd->setKeyboardVisible(keyboard);
                 const auto contentArea = txEd->getLocalBounds()
                                              .withTrimmedTop(suite::SuiteToolbar::kBarHeight)
                                              .withTrimmedBottom(suite::HoverInfoBar::kBarHeight);
-                for (const int mode : {1, 3}) {
+                for (const int mode : {1, 2, 3}) {
                     txEd->setOverlayMode(mode);
                     juce::Component* overlay = nullptr;
                     for (auto* c : txEd->getChildren())
                         if (c->isVisible() && (dynamic_cast<suite::PatchBrowserComponent*>(c) != nullptr
+                                               || dynamic_cast<suite::ExtendedSettingsDialog*>(c) != nullptr
                                                || c->getTitle() == "TX802 6-Operator FM Voice Editor"))
                             overlay = c;
                     if (overlay == nullptr)
@@ -471,7 +485,43 @@ bool runVerifyUiSuite() {
                         if (c->isVisible() && !c->getBounds().isEmpty()
                             && !shown.contains(txEd->getLocalArea(c, c->getLocalBounds())))
                             return fail(("Overlay control is cut off: " + c->getTitle() + c->getName()).toRawUTF8());
+                    if (auto* settings = dynamic_cast<suite::ExtendedSettingsDialog*>(overlay)) {
+                        std::vector<juce::TabbedComponent*> tabComps;
+                        collectComponents(*settings, tabComps);
+                        for (auto* tabs : tabComps) {
+                            for (int ti = 0; ti < tabs->getNumTabs(); ++ti) {
+                                tabs->setCurrentTabIndex(ti, false);
+                                if (auto* page = tabs->getTabContentComponent(ti)) {
+                                    for (auto* pc : page->getChildren()) {
+                                        if (pc->isVisible() && !pc->getBounds().isEmpty()
+                                            && !shown.expanded(1).contains(txEd->getLocalArea(pc, pc->getLocalBounds())))
+                                            return fail(("Settings tab control is cut off: " + tabs->getTabNames()[ti]).toRawUTF8());
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+        }
+        // Right-clicking or Alt-clicking browser Close button must not close the browser.
+        txEd->applyScale(1.0f);
+        txEd->setKeyboardVisible(true);
+        txEd->setOverlayMode(1);
+        {
+            std::vector<juce::TextButton*> browserBtns;
+            for (auto* c : txEd->getChildren())
+                if (auto* pb = dynamic_cast<suite::PatchBrowserComponent*>(c))
+                    collectComponents(*pb, browserBtns);
+            juce::TextButton* closeB = nullptr;
+            for (auto* b : browserBtns)
+                if (b->getButtonText() == "Close") closeB = b;
+            if (closeB == nullptr)
+                return fail("PatchBrowser Close button not found");
+            for (const auto mods : menuClicks) {
+                clickWidget(*closeB, mods);
+                if (!closeB->getParentComponent()->isVisible())
+                    return fail("Right-click or Alt-click on Browser Close closed the browser");
             }
         }
         // At each zoom step, the toolbar fits the editor, and no toolbar control is cut off.

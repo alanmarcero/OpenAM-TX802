@@ -5,15 +5,17 @@
 
 namespace tx802::faceplate {
 
-class PowerCap : public juce::Component {
+class PowerCap : public juce::Component, public juce::SettableTooltipClient {
 public:
+    PowerCap();
     std::function<void()> onClick;
     void paint(juce::Graphics&) override {}
     void mouseUp(const juce::MouseEvent& e) override;
 };
 
-class CartridgeSlot : public juce::Component {
+class CartridgeSlot : public juce::Component, public juce::SettableTooltipClient {
 public:
+    CartridgeSlot();
     std::function<void()> onClick;
     void paint(juce::Graphics&) override {}
     void mouseUp(const juce::MouseEvent& e) override;

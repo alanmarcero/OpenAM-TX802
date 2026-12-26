@@ -36,17 +36,17 @@ private:
     AlgorithmDisplay algDisplay_;
     MiniKeyboard miniKeyboard_;
 
-    juce::TextButton prevPerfBtn_{"<"};
+    MenuClickGuard<juce::TextButton> prevPerfBtn_{"<"};
     juce::ComboBox perfSelector_;
-    juce::TextButton nextPerfBtn_{">"};
+    MenuClickGuard<juce::TextButton> nextPerfBtn_{">"};
 
-    juce::TextButton loadRomBtn_{"LOAD ROM / SYX"};
-    juce::TextButton testChordBtn_{"CHORD"};
-    juce::TextButton panicBtn_{"PANIC"};
-    juce::TextButton diagBtn_{"DIAG 8+9"};
-    juce::TextButton rebootBtn_{"REBOOT"};
-    juce::TextButton clearLatchBtn_{"UNLATCH"};
-    juce::TextButton fmEditBtn_{"FM EDIT"};
+    MenuClickGuard<juce::TextButton> loadRomBtn_{"LOAD ROM / SYX"};
+    MenuClickGuard<juce::TextButton> testChordBtn_{"CHORD"};
+    MenuClickGuard<juce::TextButton> panicBtn_{"PANIC"};
+    MenuClickGuard<juce::TextButton> diagBtn_{"DIAG 8+9"};
+    MenuClickGuard<juce::TextButton> rebootBtn_{"REBOOT"};
+    MenuClickGuard<juce::TextButton> clearLatchBtn_{"UNLATCH"};
+    MenuClickGuard<juce::TextButton> fmEditBtn_{"FM EDIT"};
     MenuClickGuard<juce::ToggleButton> dacToggle_{"PCM54HP 16-BIT"};
 
     PrecisionKnob masterGainKnob_{"VOLUME", "%", 1.0};

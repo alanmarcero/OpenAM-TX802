@@ -99,6 +99,10 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
         if (h) owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)");
         else owner_.hoverBar_.clearInfo();
     };
+    masterGainKnob_.onValueChange = [this] {
+        if (masterGainKnob_.isMouseOverOrDragging())
+            owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)");
+    };
     masterGainKnob_.onDragEnd = [this] { processor_.pushUndoSnapshot(); };
     addAndMakeVisible(masterGainKnob_);
 
@@ -109,6 +113,10 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     stereoWidthKnob_.onHoverChanged = [this](bool h) {
         if (h) owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)");
         else owner_.hoverBar_.clearInfo();
+    };
+    stereoWidthKnob_.onValueChange = [this] {
+        if (stereoWidthKnob_.isMouseOverOrDragging())
+            owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)");
     };
     stereoWidthKnob_.onDragEnd = [this] { processor_.pushUndoSnapshot(); };
     addAndMakeVisible(stereoWidthKnob_);

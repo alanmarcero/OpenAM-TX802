@@ -48,6 +48,45 @@ struct ToolbarTheme
     }
 };
 
+// The widget ignores right clicks and Alt clicks. They call onContextMenu when it is set.
+template <typename Widget>
+class MenuGuard : public Widget
+{
+public:
+    using Widget::Widget;
+
+    std::function<void(juce::Rectangle<int>)> onContextMenu;
+
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        opensMenu_ = e.mods.isPopupMenu() || e.mods.isAltDown();
+        if (!opensMenu_) {
+            Widget::mouseDown(e);
+            return;
+        }
+        if (onContextMenu)
+            onContextMenu(this->localAreaToGlobal(this->getLocalBounds()));
+    }
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (!opensMenu_)
+            Widget::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent &e) override
+    {
+        if (!std::exchange(opensMenu_, false))
+            Widget::mouseUp(e);
+    }
+    void mouseDoubleClick(const juce::MouseEvent &e) override
+    {
+        if (!e.mods.isPopupMenu() && !e.mods.isAltDown())
+            Widget::mouseDoubleClick(e);
+    }
+
+private:
+    bool opensMenu_ = false;
+};
+
 // Unified 30px top commercial toolbar docked above the hardware front panel (zero distortion to panel layout).
 class SuiteToolbar final : public juce::Component
 {
@@ -333,7 +372,7 @@ public:
         // Left: Patch browser nav
         prevBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        const int patchW = std::clamp(getWidth() / 5, 130, 240);
+        const int patchW = std::clamp(getWidth() / 6 - (showMidiDrag_ ? 16 : 0), 112, 240);
         patchBtn_.setBounds(r.removeFromLeft(patchW));
         r.removeFromLeft(2);
         nextBtn_.setBounds(r.removeFromLeft(22));
@@ -350,7 +389,7 @@ public:
         r.removeFromLeft(1);
         abBBtn_.setBounds(r.removeFromLeft(22));
         r.removeFromLeft(2);
-        abCopyBtn_.setBounds(r.removeFromLeft(34));
+        abCopyBtn_.setBounds(r.removeFromLeft(40));
         r.removeFromLeft(gap * 2);
 
         // Right-aligned utilities
@@ -436,33 +475,15 @@ private:
     bool showPostFx_ = true;
     bool showKbToggle_ = true;
 
-    // Right-click and Alt-click open parameter menus in the suite, so these controls ignore them.
-    template <typename Control>
-    struct NoMenuClick final : Control
-    {
-        using Control::Control;
-        static bool isMenuClick(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
-        // Decide at mouseDown so a mid-drag modifier change cannot leave the control pressed.
-        void mouseDown(const juce::MouseEvent &e) override
-        {
-            menuGesture_ = isMenuClick(e);
-            if (!menuGesture_) Control::mouseDown(e);
-        }
-        void mouseDrag(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseDrag(e); }
-        void mouseUp(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseUp(e); }
-        void mouseDoubleClick(const juce::MouseEvent &e) override { if (!isMenuClick(e)) Control::mouseDoubleClick(e); }
-        bool menuGesture_ = false;
-    };
-
-    NoMenuClick<juce::TextButton> prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
-    NoMenuClick<juce::TextButton> undoBtn_{"<-"}, redoBtn_{"->"};
-    NoMenuClick<juce::TextButton> abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
-    NoMenuClick<juce::TextButton> panicBtn_{"PANIC"};
-    NoMenuClick<juce::Slider> volSlider_;
-    NoMenuClick<juce::TextButton> limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
+    MenuGuard<juce::TextButton> prevBtn_{"<"}, patchBtn_{"Init  v"}, nextBtn_{">"};
+    MenuGuard<juce::TextButton> undoBtn_{"<-"}, redoBtn_{"->"};
+    MenuGuard<juce::TextButton> abABtn_{"A"}, abBBtn_{"B"}, abCopyBtn_{"A>B"};
+    MenuGuard<juce::TextButton> panicBtn_{"PANIC"};
+    MenuGuard<juce::Slider> volSlider_;
+    MenuGuard<juce::TextButton> limBtn_{"SOFT"}, lockVolBtn_{"LCK"};
     WavDragButton wavBtn_{"WAV"};
     MidiDragButton midBtn_{"MID"};
-    NoMenuClick<juce::TextButton> fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
+    MenuGuard<juce::TextButton> fxBtn_{"FX"}, kbBtn_{"KB"}, settingsBtn_{"Setup"};
     juce::ComboBox zoomBox_;
 
     juce::Rectangle<int> meterBounds_;
