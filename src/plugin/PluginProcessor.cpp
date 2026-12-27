@@ -215,8 +215,11 @@ void OpenAMTX802Processor::seedDefaultAlanMBankLocked(bool singleVoicePerf) {
         std::memcpy(&sram[0x1860], kPerfLabel, 20);
     }
     board_.loadSramState(sram);
-    if (singleVoicePerf)
+    board1_.loadSramState(sram);
+    if (singleVoicePerf) {
         board_.loadVoiceIntoTg(0, 0, 0);
+        board1_.loadVoiceIntoTg(0, 0, 0);
+    }
 }
 
 bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, const juce::String& sourceName, juce::String& msg) {
@@ -227,11 +230,15 @@ bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, co
 
     std::lock_guard<std::mutex> lk(boardMutex_);
     if (board_.loadProgramRom(bytes)) {
+        board1_.loadProgramRom(bytes);
         loadedRomName_ = sourceName;
         copyStrToFixed(loadedRomNameBuf_.data(), loadedRomNameBuf_.size(), loadedRomName_.toRawUTF8());
         romSha256Hex_ = juce::String(suite::sha256Hex(bytes.data(), bytes.size()));
         romCrc32Hex_ = juce::String::formatted("%08X", suite::crc32(bytes.data(), bytes.size()));
         board_.powerOn(false);
+        board1_.powerOn(false);
+        diagMode_ = false;
+        resetDualRoutingLocked();
         const bool keepVoiceMode = !activePatchUri_.startsWith("tx802://perf/");
         seedDefaultAlanMBankLocked(keepVoiceMode);
         previewShowcase_.store(false, std::memory_order_relaxed);
@@ -241,7 +248,11 @@ bool OpenAMTX802Processor::tryLoadRomBytes(const std::vector<uint8_t>& bytes, co
     }
 
     if (board_.isRomLoaded() && board_.loadCompanionDataRom(bytes)) {
+        board1_.loadCompanionDataRom(bytes);
         board_.powerOn(false);
+        board1_.powerOn(false);
+        diagMode_ = false;
+        resetDualRoutingLocked();
         publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
         msg = "Loaded 32 KB IC7/IC10 Companion Data ROM: " + sourceName;
         return true;
@@ -286,6 +297,8 @@ bool OpenAMTX802Processor::tryLoadZipArchive(const juce::File& zipFile, juce::St
                 {
                     std::lock_guard<std::mutex> lk(boardMutex_);
                     loadedCart = board_.loadVirtualCartridge(v);
+                    if (loadedCart)
+                        board1_.loadVirtualCartridge(v);
                 }
                 if (loadedCart) {
                     msg = "Loaded Virtual RAM4 Cartridge from ZIP: " + juce::File(entry->filename).getFileName();
@@ -311,6 +324,8 @@ bool OpenAMTX802Processor::loadVirtualCartridgeFile(const juce::File& file, juce
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
         ok = board_.loadVirtualCartridge(bytes);
+        if (ok)
+            board1_.loadVirtualCartridge(bytes);
     }
     if (!ok) {
         msg = "Expected 4104-byte DX7/TX802 VMEM .syx or 4KB/8KB RAM4 bank.";
@@ -346,12 +361,14 @@ bool OpenAMTX802Processor::loadFileFromDisk(const juce::File& file, juce::String
         bool romLoaded = false;
         {
             std::lock_guard<std::mutex> lk(boardMutex_);
-            if (bytes.size() >= 4104 && bytes[0] == 0xF0 && bytes[1] == 0x43 && bytes[3] == 0x09)
+            if (bytes.size() >= 4104 && bytes[0] == 0xF0 && bytes[1] == 0x43 && bytes[3] == 0x09) {
                 board_.loadVirtualCartridge(bytes);
+                board1_.loadVirtualCartridge(bytes);
+            }
             hasCart = board_.hasVirtualCartridge();
             romLoaded = board_.isRomLoaded();
             if (romLoaded) {
-                board_.sendMidiBytes(bytes.data(), bytes.size());
+                sendMirrorMidiLocked(bytes.data(), bytes.size());
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.25);
             }
         }
@@ -433,6 +450,10 @@ void OpenAMTX802Processor::prepareToPlay(double sampleRate, int samplesPerBlock)
         std::lock_guard<std::mutex> lk(boardMutex_);
         board_.synth().setHostSampleRate(currentSampleRate_);
         board_.synth().panicAllVoices();
+        board1_.synth().setHostSampleRate(currentSampleRate_);
+        board1_.synth().panicAllVoices();
+        resetDualRoutingLocked();
+        board1StepCount_ = 0;
     }
 
     setLatencySamples(suite::SafetyLimiter::latencyForMode(limMode));
@@ -448,13 +469,10 @@ void OpenAMTX802Processor::reset() {
     limiter_.reset();
     clearAuxDelay();
     midiOutFramer_.reset();
-    activeMidiNotes_.fill(false);
-    activeNotesChLo_.fill(0);
-    activeNotesChHi_.fill(0);
-    testChordActive_ = false;
-    testChordRemainingSamples_ = 0;
     std::lock_guard<std::mutex> lk(boardMutex_);
+    resetDualRoutingLocked();
     board_.synth().panicAllVoices();
+    board1_.synth().panicAllVoices();
 }
 
 bool OpenAMTX802Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -480,7 +498,65 @@ void OpenAMTX802Processor::enqueueUiCmd(const UiCmd& cmd) {
     uiCmdFifo_.push(cmd);
 }
 
+void OpenAMTX802Processor::resetDualRoutingLocked() {
+    boardRouter_.reset();
+    board1WakeSamples_ = 0;
+    activeMidiNotes_.fill(false);
+    activeNotesChLo_.fill(0);
+    activeNotesChHi_.fill(0);
+    testChordActive_ = false;
+    testChordRemainingSamples_ = 0;
+}
+
+void OpenAMTX802Processor::sendMirrorMidiLocked(const uint8_t* data, size_t len) {
+    board_.sendMidiBytes(data, len);
+    if (diagMode_)
+        return;
+    board1_.sendMidiBytes(data, len);
+    board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+}
+
+void OpenAMTX802Processor::sendNoteOnLocked(uint8_t ch, uint8_t note, uint8_t velocity) {
+    const uint8_t c = ch & 0x0Fu;
+    const uint8_t n = note & 0x7Fu;
+    const uint8_t v = velocity & 0x7Fu;
+    const bool mono = diagMode_ || board_.isChannelMono(c, n);
+    if (mono && boardRouter_.ownerOf(c, n) == 1) {
+        boardRouter_.routeNoteOff(c, n);
+        board1_.sendMidiNoteOff(c, n);
+        board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+    }
+    const int target = boardRouter_.routeNoteOn(
+        c, n, mono,
+        board_.synth().getTelemetry().totalActiveVoices,
+        board1_.synth().getTelemetry().totalActiveVoices);
+    TX802Board& dst = (target == 1) ? board1_ : board_;
+    dst.sendMidiNoteOn(c, n, v);
+    if (target == 1)
+        board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+}
+
+void OpenAMTX802Processor::sendNoteOffLocked(uint8_t ch, uint8_t note, uint8_t releaseVel) {
+    const uint8_t c = ch & 0x0Fu;
+    const uint8_t n = note & 0x7Fu;
+    const uint8_t msg[3] = {static_cast<uint8_t>(0x80u | c), n, static_cast<uint8_t>(releaseVel & 0x7Fu)};
+    const int owner = boardRouter_.routeNoteOff(c, n);
+    if (owner >= 0) {
+        TX802Board& dst = (owner == 1) ? board1_ : board_;
+        dst.sendMidiBytes(msg, 3);
+        if (owner == 1)
+            board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+        return;
+    }
+    board_.sendMidiBytes(msg, 3);
+    if (!diagMode_ && (board1_.synth().hasActiveVoices() || board1WakeSamples_ > 0)) {
+        board1_.sendMidiBytes(msg, 3);
+        board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+    }
+}
+
 void OpenAMTX802Processor::drainUiCommandsLocked() {
+    const int panelWake = static_cast<int>(currentSampleRate_ * 0.25);
     UiCmd cmd;
     while (uiCmdFifo_.pop(cmd)) {
         switch (cmd.type) {
@@ -491,16 +567,19 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
                     const auto idx = static_cast<size_t>(cmd.a);
                     if (latchedKeys_[idx].load(std::memory_order_relaxed)) {
                         board_.setKeyDown(key, true);
+                        if (!diagMode_) { board1_.setKeyDown(key, true); board1WakeSamples_ = std::max(board1WakeSamples_, panelWake); }
                         keyHoldSamples_[idx] = 0;
                         keyPendingUp_[idx] = false;
                     } else if (down) {
                         board_.setKeyDown(key, true);
+                        if (!diagMode_) { board1_.setKeyDown(key, true); board1WakeSamples_ = std::max(board1WakeSamples_, panelWake); }
                         keyPendingUp_[idx] = false;
                         keyHoldSamples_[idx] = std::max(256, static_cast<int>(currentSampleRate_ * 0.055));
                     } else if (keyHoldSamples_[idx] > 0) {
                         keyPendingUp_[idx] = true;
                     } else {
                         board_.setKeyDown(key, false);
+                        if (!diagMode_) { board1_.setKeyDown(key, false); board1WakeSamples_ = std::max(board1WakeSamples_, panelWake); }
                         keyPendingUp_[idx] = false;
                     }
                 }
@@ -508,64 +587,80 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
             }
             case UiCmd::Type::PanelKeyPress:
                 board_.pressKey(static_cast<PanelKey>(cmd.a), cmd.b);
+                if (!diagMode_) { board1_.pressKey(static_cast<PanelKey>(cmd.a), cmd.b); board1WakeSamples_ = std::max(board1WakeSamples_, panelWake); }
                 break;
             case UiCmd::Type::ToggleLatch: {
                 if (cmd.a >= 0 && cmd.a < 32) {
                     const bool next = !latchedKeys_[static_cast<size_t>(cmd.a)].load(std::memory_order_relaxed);
                     latchedKeys_[static_cast<size_t>(cmd.a)].store(next, std::memory_order_relaxed);
                     board_.setKeyDown(static_cast<PanelKey>(cmd.a), next);
+                    if (!diagMode_) { board1_.setKeyDown(static_cast<PanelKey>(cmd.a), next); board1WakeSamples_ = std::max(board1WakeSamples_, panelWake); }
                 }
                 break;
             }
             case UiCmd::Type::ClearLatches:
                 for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
                 board_.releaseAllKeys();
+                board1_.releaseAllKeys();
+                if (!diagMode_) board1WakeSamples_ = std::max(board1WakeSamples_, panelWake);
                 break;
             case UiCmd::Type::NoteOn: {
                 const uint8_t n = static_cast<uint8_t>(std::clamp(cmd.a, 0, 127));
                 const uint8_t v = static_cast<uint8_t>(std::clamp(cmd.b, 1, 127));
                 activeMidiNotes_[n] = true;
-                if (board_.isRomLoaded()) board_.sendMidiNoteOn(0, n, v);
+                if (board_.isRomLoaded()) sendNoteOnLocked(0, n, v);
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 break;
             }
             case UiCmd::Type::NoteOff: {
                 const uint8_t n = static_cast<uint8_t>(std::clamp(cmd.a, 0, 127));
                 activeMidiNotes_[n] = false;
-                if (board_.isRomLoaded()) board_.sendMidiNoteOff(0, n);
+                if (board_.isRomLoaded()) sendNoteOffLocked(0, n);
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 break;
             }
             case UiCmd::Type::PitchBend:
-                if (board_.isRomLoaded()) board_.sendMidiPitchBend(0, cmd.a);
+                if (board_.isRomLoaded()) {
+                    const int v = std::clamp(cmd.a, 0, 16383);
+                    const uint8_t msg[3] = {0xE0u, static_cast<uint8_t>(v & 0x7F), static_cast<uint8_t>((v >> 7) & 0x7F)};
+                    sendMirrorMidiLocked(msg, 3);
+                }
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 break;
             case UiCmd::Type::ModWheel:
-                if (board_.isRomLoaded()) board_.sendMidiCC(0, 1, static_cast<uint8_t>(std::clamp(cmd.a, 0, 127)));
+                if (board_.isRomLoaded()) {
+                    const uint8_t msg[3] = {0xB0u, 1u, static_cast<uint8_t>(std::clamp(cmd.a, 0, 127))};
+                    sendMirrorMidiLocked(msg, 3);
+                }
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 break;
             case UiCmd::Type::Panic:
                 for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
-                activeMidiNotes_.fill(false);
                 board_.releaseAllKeys();
-                testChordActive_ = false;
-                testChordRemainingSamples_ = 0;
+                board1_.releaseAllKeys();
                 board_.synth().panicAllVoices();
+                board1_.synth().panicAllVoices();
+                resetDualRoutingLocked();
                 if (board_.isRomLoaded()) {
                     for (uint8_t ch = 0; ch < 16; ++ch) {
-                        board_.sendMidiCC(ch, 64, 0);
-                        board_.sendMidiCC(ch, 120, 0);
-                        board_.sendMidiCC(ch, 123, 0);
+                        const uint8_t c64[3] = {static_cast<uint8_t>(0xB0u | ch), 64u, 0u};
+                        const uint8_t c120[3] = {static_cast<uint8_t>(0xB0u | ch), 120u, 0u};
+                        const uint8_t c123[3] = {static_cast<uint8_t>(0xB0u | ch), 123u, 0u};
+                        sendMirrorMidiLocked(c64, 3);
+                        sendMirrorMidiLocked(c120, 3);
+                        sendMirrorMidiLocked(c123, 3);
                     }
-                    board_.sendMidiPitchBend(0, 8192);
-                    board_.sendMidiCC(0, 1, 0);
+                    const uint8_t pb[3] = {0xE0u, 0x00u, 0x40u};
+                    const uint8_t mw[3] = {0xB0u, 1u, 0u};
+                    sendMirrorMidiLocked(pb, 3);
+                    sendMirrorMidiLocked(mw, 3);
                 }
                 break;
             case UiCmd::Type::TestChord:
                 if (board_.isRomLoaded()) {
                     for (uint8_t n : kTestChordNotes) {
-                        board_.sendMidiNoteOff(0, n);
-                        board_.sendMidiNoteOn(0, n, 108);
+                        sendNoteOffLocked(0, n);
+                        sendNoteOnLocked(0, n, 108);
                         activeMidiNotes_[n] = true;
                     }
                     testChordActive_ = true;
@@ -576,7 +671,7 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
             case UiCmd::Type::StopTestChord:
                 if (testChordActive_) {
                     for (uint8_t n : kTestChordNotes) {
-                        if (board_.isRomLoaded()) board_.sendMidiNoteOff(0, n);
+                        if (board_.isRomLoaded()) sendNoteOffLocked(0, n);
                         activeMidiNotes_[n] = false;
                     }
                     testChordActive_ = false;
@@ -585,22 +680,27 @@ void OpenAMTX802Processor::drainUiCommandsLocked() {
                 break;
             case UiCmd::Type::SetVoiceParam:
                 board_.setTgVoiceParam(cmd.a, cmd.b, static_cast<TX802Board::VoiceField>(cmd.c), static_cast<uint8_t>(cmd.d));
+                board1_.setTgVoiceParam(cmd.a, cmd.b, static_cast<TX802Board::VoiceField>(cmd.c), static_cast<uint8_t>(cmd.d));
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::CopyOp:
                 board_.copyOperator(cmd.a, cmd.b, cmd.c);
+                board1_.copyOperator(cmd.a, cmd.b, cmd.c);
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::SwapOp:
                 board_.swapOperators(cmd.a, cmd.b, cmd.c);
+                board1_.swapOperators(cmd.a, cmd.b, cmd.c);
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::CopyTg:
                 board_.copyTgVoice(cmd.a, cmd.b);
+                board1_.copyTgVoice(cmd.a, cmd.b);
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::SwapTg:
                 board_.swapTgVoices(cmd.a, cmd.b);
+                board1_.swapTgVoices(cmd.a, cmd.b);
                 patchDirty_.store(true, std::memory_order_relaxed);
                 break;
             case UiCmd::Type::None:
@@ -623,11 +723,12 @@ void OpenAMTX802Processor::processBlockBypassed(juce::AudioBuffer<float>& buffer
         const uint8_t allOff[3] = { static_cast<uint8_t>(0xB0u | ch), 123u, 0u };
         board_.sendMidiBytes(susOff, 3);
         board_.sendMidiBytes(allOff, 3);
+        board1_.sendMidiBytes(susOff, 3);
+        board1_.sendMidiBytes(allOff, 3);
     }
     board_.synth().panicAllVoices();
-    activeMidiNotes_.fill(false);
-    activeNotesChLo_.fill(0);
-    activeNotesChHi_.fill(0);
+    board1_.synth().panicAllVoices();
+    resetDualRoutingLocked();
     bypassReleased_ = true;
 }
 
@@ -683,9 +784,18 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     board_.synth().setStereoWidth(width);
     board_.synth().setAuthenticDac16(dac16);
     board_.synth().setVintageDrift(rt.vintageDrift);
+    board1_.setTurboMidi(rt.turboMidi);
+    board1_.setClockScale(rt.dspClockPercent);
+    board1_.synth().setMasterGain(gain);
+    board1_.synth().setStereoWidth(width);
+    board1_.synth().setAuthenticDac16(dac16);
+    board1_.synth().setVintageDrift(rt.vintageDrift);
 
-    for (int t = 0; t < 8; ++t)
-        board_.synth().setTgVolumeTrim(t, MidiCcMapping::valueForEntry(ccTgVol_[static_cast<size_t>(t)]));
+    for (int t = 0; t < 8; ++t) {
+        const float trim = MidiCcMapping::valueForEntry(ccTgVol_[static_cast<size_t>(t)]);
+        board_.synth().setTgVolumeTrim(t, trim);
+        board1_.synth().setTgVolumeTrim(t, trim);
+    }
 
     // DAW playhead tempo + MIDI Clock (0xF8 / 0xFA / 0xFC) bridge
     double hostBpm = 120.0;
@@ -719,7 +829,7 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     if (testChordActive_) {
         if (testChordRemainingSamples_ <= numSamples) {
             for (uint8_t n : kTestChordNotes) {
-                board_.sendMidiNoteOff(0, n);
+                sendNoteOffLocked(0, n);
                 activeMidiNotes_[n] = false;
             }
             testChordActive_ = false;
@@ -752,6 +862,58 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 sliceTg[t] = (tgPtrs[t] != nullptr) ? (tgPtrs[t] + start) : nullptr;
         }
         board_.processAudioMulti(outL + start, renderR + start, anyAuxBus ? sliceTg : nullptr, count, currentSampleRate_);
+
+        const bool pendingRx = board1_.isRomLoaded() && board1_.hasPendingMidiRx();
+        const bool pendingKeys = board1_.isRomLoaded() && board1_.hasActivePanelKeys();
+        const bool board1Active = !diagMode_ && (
+            boardRouter_.heldCount(1) > 0
+            || boardRouter_.sustainedCount(1) > 0
+            || pendingRx
+            || pendingKeys
+            || board1_.synth().hasActiveVoices()
+            || board1WakeSamples_ > 0);
+        if (!board1Active)
+            return;
+
+        ++board1StepCount_;
+        float board1Peak = 0.0f;
+        int rendered = 0;
+        while (rendered < count) {
+            const int chunk = std::min(kBoard1Chunk, count - rendered);
+            float* b1Tg[8]{};
+            if (anyAuxBus) {
+                for (int t = 0; t < 8; ++t)
+                    b1Tg[t] = (sliceTg[t] != nullptr) ? board1TgScratch_[static_cast<size_t>(t)].data() : nullptr;
+            }
+            board1_.processAudioMulti(board1ScratchL_.data(), board1ScratchR_.data(),
+                                      anyAuxBus ? b1Tg : nullptr, chunk, currentSampleRate_);
+            const int dstOff = start + rendered;
+            for (int i = 0; i < chunk; ++i) {
+                const float l1 = board1ScratchL_[static_cast<size_t>(i)];
+                const float r1 = board1ScratchR_[static_cast<size_t>(i)];
+                outL[dstOff + i] += l1;
+                renderR[dstOff + i] += r1;
+                board1Peak = std::max(board1Peak, std::max(std::abs(l1), std::abs(r1)));
+            }
+            if (anyAuxBus) {
+                for (int t = 0; t < 8; ++t) {
+                    if (sliceTg[t] == nullptr) continue;
+                    const auto& src = board1TgScratch_[static_cast<size_t>(t)];
+                    for (int i = 0; i < chunk; ++i)
+                        sliceTg[t][rendered + i] += src[static_cast<size_t>(i)];
+                }
+            }
+            rendered += chunk;
+        }
+
+        if (board1WakeSamples_ > 0)
+            board1WakeSamples_ = std::max(0, board1WakeSamples_ - count);
+        if (pendingRx || pendingKeys || (board1_.isRomLoaded() && (board1_.hasPendingMidiRx() || board1_.hasActivePanelKeys())))
+            board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+        if (board1_.synth().hasActiveVoices())
+            board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * 0.05));
+        if (board1Peak > 1.0e-5f)
+            board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * 0.02));
     };
 
     // Sample-accurate host MIDI dispatch
@@ -775,50 +937,56 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             const int cc = msg.getControllerNumber();
             const int val = msg.getControllerValue();
             if (cc == 120) {
-                activeMidiNotes_.fill(false);
-                activeNotesChLo_.fill(0);
-                activeNotesChHi_.fill(0);
+                resetDualRoutingLocked();
                 board_.synth().panicAllVoices();
-                board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
+                board1_.synth().panicAllVoices();
+                sendMirrorMidiLocked(raw, static_cast<size_t>(rawSize));
                 continue;
             }
             if (cc == 121) {
                 midiCc_.clearPerformance();
-                board_.sendMidiPitchBend(static_cast<uint8_t>(std::max(0, msg.getChannel() - 1)), 8192);
-                board_.sendMidiCC(static_cast<uint8_t>(std::max(0, msg.getChannel() - 1)), 1, 0);
-                board_.sendMidiCC(static_cast<uint8_t>(std::max(0, msg.getChannel() - 1)), 64, 0);
-                board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
+                const uint8_t ch = static_cast<uint8_t>(std::max(0, msg.getChannel() - 1));
+                boardRouter_.setSustain(ch, false);
+                const uint8_t pb[3] = {static_cast<uint8_t>(0xE0u | ch), 0x00u, 0x40u};
+                const uint8_t mw[3] = {static_cast<uint8_t>(0xB0u | ch), 1u, 0u};
+                const uint8_t sus[3] = {static_cast<uint8_t>(0xB0u | ch), 64u, 0u};
+                sendMirrorMidiLocked(pb, 3);
+                sendMirrorMidiLocked(mw, 3);
+                sendMirrorMidiLocked(sus, 3);
+                sendMirrorMidiLocked(raw, static_cast<size_t>(rawSize));
                 continue;
             }
             if (cc == 123) {
                 const uint8_t ch = static_cast<uint8_t>(raw[0] & 0x0Fu);
-                const uint64_t lo = activeNotesChLo_[ch];
-                const uint64_t hi = activeNotesChHi_[ch];
                 activeNotesChLo_[ch] = 0;
                 activeNotesChHi_[ch] = 0;
-                if (board_.isRomLoaded()) {
-                    board_.sendMidiCC(ch, 64, 0);
-                    for (uint8_t n = 0; n < 64; ++n) {
-                        if ((lo >> n) & 1ULL) board_.sendMidiNoteOff(ch, n);
-                        if ((hi >> n) & 1ULL) board_.sendMidiNoteOff(ch, static_cast<uint8_t>(n + 64));
-                    }
-                }
+                const uint8_t susOff[3] = {static_cast<uint8_t>(0xB0u | ch), 64u, 0u};
+                sendMirrorMidiLocked(susOff, 3);
+                boardRouter_.releaseChannel(ch, [&](int owner, uint8_t n) {
+                    TX802Board& dst = (owner == 1) ? board1_ : board_;
+                    dst.sendMidiNoteOff(ch, n);
+                    if (owner == 1)
+                        board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * kBoard1SyncWakeSec));
+                });
                 uint64_t anyLo = 0, anyHi = 0;
                 for (size_t c = 0; c < 16; ++c) { anyLo |= activeNotesChLo_[c]; anyHi |= activeNotesChHi_[c]; }
                 for (size_t n = 0; n < 64; ++n) {
                     activeMidiNotes_[n] = ((anyLo >> n) & 1ULL) != 0;
                     activeMidiNotes_[n + 64] = ((anyHi >> n) & 1ULL) != 0;
                 }
-                board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
+                sendMirrorMidiLocked(raw, static_cast<size_t>(rawSize));
                 continue;
             }
             if (midiCc_.applyCc(cc, val)) {
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 continue;
             }
-            if (cc == 64 && rt.sustainInverted) {
-                uint8_t inv[3] = {raw[0], 64, static_cast<uint8_t>(127 - std::clamp(val, 0, 127))};
-                board_.sendMidiBytes(inv, 3);
+            if (cc == 64) {
+                const int clamped = std::clamp(val, 0, 127);
+                const uint8_t effVal = static_cast<uint8_t>(rt.sustainInverted ? (127 - clamped) : clamped);
+                boardRouter_.setSustain(static_cast<uint8_t>(raw[0] & 0x0Fu), effVal >= 64);
+                uint8_t susMsg[3] = {raw[0], 64, effVal};
+                sendMirrorMidiLocked(susMsg, 3);
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 continue;
             }
@@ -827,7 +995,7 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         if (msg.isProgramChange()) {
             if (rt.ignoreProgramChange) continue;
             midiCc_.clearPerformance();
-            board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
+            sendMirrorMidiLocked(raw, static_cast<size_t>(rawSize));
             midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
             continue;
         }
@@ -842,8 +1010,7 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 if (nn < 64) activeNotesChLo_[ch] |= (1ULL << nn);
                 else         activeNotesChHi_[ch] |= (1ULL << (nn - 64));
             }
-            uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(nn & 0x7F), vel};
-            board_.sendMidiBytes(shaped, 3);
+            sendNoteOnLocked(static_cast<uint8_t>(raw[0] & 0x0Fu), static_cast<uint8_t>(nn & 0x7F), vel);
             midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
             continue;
         }
@@ -862,13 +1029,13 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 }
                 activeMidiNotes_[static_cast<size_t>(nn)] = stillHeld;
             }
-            uint8_t shaped[3] = {raw[0], static_cast<uint8_t>(nn & 0x7F), rawSize > 2 ? raw[2] : uint8_t(0)};
-            board_.sendMidiBytes(shaped, 3);
+            const uint8_t relVel = rawSize > 2 ? raw[2] : uint8_t(0);
+            sendNoteOffLocked(static_cast<uint8_t>(raw[0] & 0x0Fu), static_cast<uint8_t>(nn & 0x7F), relVel);
             midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
             continue;
         }
 
-        board_.sendMidiBytes(raw, static_cast<size_t>(rawSize));
+        sendMirrorMidiLocked(raw, static_cast<size_t>(rawSize));
         midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
     }
 
@@ -882,8 +1049,13 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
         keyHoldSamples_[i] = 0;
         if (!keyPendingUp_[i]) continue;
         keyPendingUp_[i] = false;
-        if (!latchedKeys_[i].load(std::memory_order_relaxed))
+        if (!latchedKeys_[i].load(std::memory_order_relaxed)) {
             board_.setKeyDown(static_cast<PanelKey>(i), false);
+            if (!diagMode_) {
+                board1_.setKeyDown(static_cast<PanelKey>(i), false);
+                board1WakeSamples_ = std::max(board1WakeSamples_, static_cast<int>(currentSampleRate_ * 0.25));
+            }
+        }
     }
 
     // Optional bypassable modern Post-FX Rack (bypassed by default for authentic dry TX802 sound)
@@ -952,6 +1124,7 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     publishSnapshotLocked(limiter_.peakL(), limiter_.peakR(), limiter_.gainReductionDb(), limiter_.clipped(), cpuLoadPct_);
     board_.synth().decayMeters(0.84f);
+    board1_.synth().decayMeters(0.84f);
 }
 
 void OpenAMTX802Processor::buildShowcaseSnapshot(UiSnapshotPod& pod) const {
@@ -1023,6 +1196,7 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
 
     pod.lcd = board_.lcd().snapshot();
     const auto tel = board_.synth().getTelemetry();
+    const auto tel1 = board1_.synth().getTelemetry();
     for (int i = 0; i < 8; ++i) {
         auto& dst = pod.tgs[static_cast<size_t>(i)];
         board_.copyTgVoiceName(i, dst.voiceName, sizeof(dst.voiceName));
@@ -1031,12 +1205,12 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
         dst.outAssign = board_.tgOutputAssign(i);
         dst.volume = board_.tgOutputVolume(i);
         dst.groupMaster = board_.tgGroupMaster(i);
-        dst.peak = tel.tgPeak[static_cast<size_t>(i)];
-        dst.led = tel.tgLed[static_cast<size_t>(i)];
-        dst.activeVoices = tel.tgActiveVoices[static_cast<size_t>(i)];
+        dst.peak = std::max(tel.tgPeak[static_cast<size_t>(i)], tel1.tgPeak[static_cast<size_t>(i)]);
+        dst.led = tel.tgLed[static_cast<size_t>(i)] || tel1.tgLed[static_cast<size_t>(i)];
+        dst.activeVoices = tel.tgActiveVoices[static_cast<size_t>(i)] + tel1.tgActiveVoices[static_cast<size_t>(i)];
     }
 
-    pod.totalActiveVoices = tel.totalActiveVoices;
+    pod.totalActiveVoices = tel.totalActiveVoices + tel1.totalActiveVoices;
     pod.peakL = peakL;
     pod.peakR = peakR;
     pod.grDb = grDb;
@@ -1218,24 +1392,25 @@ juce::StringArray OpenAMTX802Processor::getAllPerformanceNames() {
 void OpenAMTX802Processor::reboot(bool holdDiag89) {
     std::lock_guard<std::mutex> lk(boardMutex_);
     for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
-    activeMidiNotes_.fill(false);
-    activeNotesChLo_.fill(0);
-    activeNotesChHi_.fill(0);
-    testChordActive_ = false;
+    resetDualRoutingLocked();
+    diagMode_ = holdDiag89;
     board_.powerOn(holdDiag89);
+    if (!holdDiag89)
+        board1_.powerOn(false);
     publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
 }
 
 void OpenAMTX802Processor::factoryResetSram() {
     std::lock_guard<std::mutex> lk(boardMutex_);
     for (auto& k : latchedKeys_) k.store(false, std::memory_order_relaxed);
-    activeMidiNotes_.fill(false);
-    activeNotesChLo_.fill(0);
-    activeNotesChHi_.fill(0);
-    testChordActive_ = false;
+    resetDualRoutingLocked();
+    diagMode_ = false;
     board_.initializeFactorySram();
-    if (board_.isRomLoaded())
+    board1_.initializeFactorySram();
+    if (board_.isRomLoaded()) {
         board_.powerOn(false);
+        board1_.powerOn(false);
+    }
     publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
     patchDirty_.store(false, std::memory_order_relaxed);
 }
@@ -1245,34 +1420,38 @@ void OpenAMTX802Processor::selectPerformance(int perfIndex0to63) {
     midiCc_.clearPerformance();
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
-        if (board_.isRomLoaded()) {
-            board_.releaseAllKeys();
-            board_.pressKey(PanelKey::PerfSelect, 35);
-            board_.runMilliseconds(65.0);
+        for (TX802Board* bp : {&board_, &board1_}) {
+            auto& b = *bp;
+            if (!b.isRomLoaded()) {
+                b.setActivePerformanceIndexDirect(target);
+                continue;
+            }
+            b.releaseAllKeys();
+            b.pressKey(PanelKey::PerfSelect, 35);
+            b.runMilliseconds(65.0);
             const int num = target + 1;
             if (num >= 10) {
-                board_.pressKey(static_cast<PanelKey>(num / 10), 35);
-                board_.runMilliseconds(65.0);
+                b.pressKey(static_cast<PanelKey>(num / 10), 35);
+                b.runMilliseconds(65.0);
             }
-            board_.pressKey(static_cast<PanelKey>(num % 10), 35);
-            board_.runMilliseconds(65.0);
-            board_.pressKey(PanelKey::Enter, 40);
-            board_.runMilliseconds(60.0);
-            uint64_t prevCmds = board_.synth().getTelemetry().subCpuCommands;
+            b.pressKey(static_cast<PanelKey>(num % 10), 35);
+            b.runMilliseconds(65.0);
+            b.pressKey(PanelKey::Enter, 40);
+            b.runMilliseconds(60.0);
+            uint64_t prevCmds = b.synth().getTelemetry().subCpuCommands;
             int quietSlices = 0;
             for (int slice = 0; slice < 24; ++slice) {
-                board_.runMilliseconds(15.0);
-                const uint64_t curCmds = board_.synth().getTelemetry().subCpuCommands;
+                b.runMilliseconds(15.0);
+                const uint64_t curCmds = b.synth().getTelemetry().subCpuCommands;
                 if (curCmds == prevCmds) {
                     if (++quietSlices >= 2) break;
-                } else {
-                    prevCmds = curCmds;
-                    quietSlices = 0;
+                    continue;
                 }
+                prevCmds = curCmds;
+                quietSlices = 0;
             }
-        } else {
-            board_.setActivePerformanceIndexDirect(target);
         }
+        resetDualRoutingLocked();
         publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
     }
     activePatchName_ = getProgramName(target);
@@ -1484,6 +1663,8 @@ bool OpenAMTX802Processor::loadPatchRecord(const suite::PatchRecord& rec) {
             std::lock_guard<std::mutex> lk(boardMutex_);
             const int tg = board_.currentSelectedTg();
             ok = board_.loadVoiceIntoTg(tg, sourceKind, idx);
+            if (ok)
+                board1_.loadVoiceIntoTg(tg, sourceKind, idx);
             publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
         }
         if (ok) {
@@ -1617,12 +1798,14 @@ void OpenAMTX802Processor::mutateCurrentPatch(float amount01) {
     const int tg = board_.currentSelectedTg();
     const auto vi = board_.inspectTgVoice(tg);
     const int deltaFb = static_cast<int>(std::round((rng.nextFloat() * 2.0f - 1.0f) * 3.0f * amount01));
-    board_.setTgVoiceParam(tg, 0, TX802Board::VoiceField::Feedback,
-                           static_cast<uint8_t>(std::clamp(static_cast<int>(vi.feedback) + deltaFb, 0, 7)));
+    const uint8_t nextFb = static_cast<uint8_t>(std::clamp(static_cast<int>(vi.feedback) + deltaFb, 0, 7));
+    board_.setTgVoiceParam(tg, 0, TX802Board::VoiceField::Feedback, nextFb);
+    board1_.setTgVoiceParam(tg, 0, TX802Board::VoiceField::Feedback, nextFb);
     for (int op = 0; op < 6; ++op) {
         const int deltaOl = static_cast<int>(std::round((rng.nextFloat() * 2.0f - 1.0f) * 24.0f * amount01));
         const int nextOl = std::clamp(static_cast<int>(vi.ops[static_cast<size_t>(op)].ol) + deltaOl, 0, 99);
         board_.setTgVoiceParam(tg, op, TX802Board::VoiceField::OpOl, static_cast<uint8_t>(nextOl));
+        board1_.setTgVoiceParam(tg, op, TX802Board::VoiceField::OpOl, static_cast<uint8_t>(nextOl));
     }
     publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
     patchDirty_.store(true, std::memory_order_relaxed);
@@ -1707,7 +1890,13 @@ bool OpenAMTX802Processor::restoreNvramFromFile(const juce::File& src) {
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
         if (!board_.loadSramState(bytes)) return false;
-        if (board_.isRomLoaded()) board_.powerOn(false);
+        board1_.loadSramState(bytes);
+        diagMode_ = false;
+        resetDualRoutingLocked();
+        if (board_.isRomLoaded()) {
+            board_.powerOn(false);
+            board1_.powerOn(false);
+        }
         publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
     }
     rebuildPatchBanks();
@@ -1723,8 +1912,8 @@ suite::HardwareRomInfo OpenAMTX802Processor::buildHardwareRomInfo() {
     info.crc32Hex = romCrc32Hex_.isEmpty() ? juce::String("--------") : romCrc32Hex_;
     const auto snap = getUiSnapshot();
     info.firmwareRevision = snap.romLoaded ? juce::String(snap.romVersion) : juce::String("Not loaded");
-    info.dspTelemetry = "HD63B03Y @ 2.0 MHz | YM2604 OPS2 49.096 kHz | Voices: "
-                      + juce::String(snap.totalActiveVoices) + "/16 | CPU: "
+    info.dspTelemetry = "HD63B03Y @ 2.0 MHz (x2) | YM2604 OPS2 49.096 kHz | Voices: "
+                      + juce::String(snap.totalActiveVoices) + "/" + juce::String(kMaxVoices) + " | CPU: "
                       + juce::String(snap.cpuPct, 1) + "%";
     return info;
 }
@@ -1923,8 +2112,11 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
                     std::vector<uint8_t> bytes(TX802Board::SRAM_SIZE);
                     std::memcpy(bytes.data(), mos.getData(), TX802Board::SRAM_SIZE);
                     board_.loadSramState(bytes);
-                    if (board_.isRomLoaded())
+                    board1_.loadSramState(bytes);
+                    if (board_.isRomLoaded()) {
                         board_.powerOn(false);
+                        board1_.powerOn(false);
+                    }
                 }
             }
             if (liveB64.isNotEmpty()) {
@@ -1933,11 +2125,16 @@ void OpenAMTX802Processor::setStateInformation(const void* data, int sizeInBytes
                     std::vector<uint8_t> liveBytes(TX802Board::LIVE_EDIT_SIZE);
                     std::memcpy(liveBytes.data(), mos.getData(), TX802Board::LIVE_EDIT_SIZE);
                     board_.loadLiveEditBuffer(liveBytes);
+                    board1_.loadLiveEditBuffer(liveBytes);
                 }
             }
             const int savedPerfAttr = xml->getIntAttribute("currentPerf", -1);
-            if (savedPerfAttr >= 0 && savedPerfAttr < 64 && !board_.isRomLoaded())
+            if (savedPerfAttr >= 0 && savedPerfAttr < 64 && !board_.isRomLoaded()) {
                 board_.setActivePerformanceIndexDirect(savedPerfAttr);
+                board1_.setActivePerformanceIndexDirect(savedPerfAttr);
+            }
+            diagMode_ = false;
+            resetDualRoutingLocked();
             publishSnapshotLocked(0.0f, 0.0f, 0.0f, false, 0.0f);
         }
 

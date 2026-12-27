@@ -538,10 +538,160 @@ static bool testSafetyLimiterSoftClipKnee() {
     return true;
 }
 
+static bool testDualBoardRouting() {
+    std::cout << "[1d/6] Testing DualBoardRouter (32-voice routing, Note Off ownership, sustain, mono, loudness parity)...\n";
+    DualBoardRouter router;
+
+    // 32 simultaneous polyphonic notes split evenly: 16 on board 0, 16 on board 1.
+    std::array<int, 32> assigned{};
+    for (int i = 0; i < 32; ++i)
+        assigned[static_cast<size_t>(i)] = router.routeNoteOn(0, static_cast<uint8_t>(36 + i), false, 0, 0);
+    if (router.heldCount(0) != 16 || router.heldCount(1) != 16) {
+        std::cerr << "  FAIL: expected 16/16 held split, got " << router.heldCount(0) << "/" << router.heldCount(1) << "\n";
+        return false;
+    }
+
+    // Every Note Off hits the exact board that received its Note On.
+    for (int i = 0; i < 32; ++i) {
+        const int owner = router.routeNoteOff(0, static_cast<uint8_t>(36 + i));
+        if (owner != assigned[static_cast<size_t>(i)]) {
+            std::cerr << "  FAIL: Note Off owner mismatch for note " << (36 + i) << "\n";
+            return false;
+        }
+    }
+    if (router.heldCount(0) != 0 || router.heldCount(1) != 0 || router.routeNoteOff(0, 60) != -1) {
+        std::cerr << "  FAIL: held counts not cleared or orphan Note Off did not return -1\n";
+        return false;
+    }
+
+    // Least-busy routing sends to the quieter board under uneven active voice load.
+    const int balanced = router.routeNoteOn(0, 60, false, 6, 0);
+    if (balanced != 1) {
+        std::cerr << "  FAIL: least-busy routing expected board 1, got " << balanced << "\n";
+        return false;
+    }
+    router.routeNoteOff(0, 60);
+
+    // Sustain pedal balances 24 sequential NoteOn+NoteOff events 12/12 across both boards.
+    router.reset();
+    router.setSustain(0, true);
+    for (int i = 0; i < 24; ++i) {
+        const uint8_t note = static_cast<uint8_t>(48 + i);
+        router.routeNoteOn(0, note, false, 0, 0);
+        router.routeNoteOff(0, note);
+    }
+    if (router.sustainedCount(0) != 12 || router.sustainedCount(1) != 12) {
+        std::cerr << "  FAIL: expected 12/12 sustained split, got " << router.sustainedCount(0) << "/" << router.sustainedCount(1) << "\n";
+        return false;
+    }
+    router.setSustain(0, false);
+    if (router.sustainedCount(0) != 0 || router.sustainedCount(1) != 0) {
+        std::cerr << "  FAIL: sustain release did not clear sustained counts\n";
+        return false;
+    }
+
+    // Mono mode keeps all notes on board 0; TX802Board::isChannelMono reflects edit buffer $AC.
+    router.reset();
+    for (int i = 0; i < 4; ++i) {
+        if (router.routeNoteOn(0, static_cast<uint8_t>(48 + i), true, 0, 0) != 0) {
+            std::cerr << "  FAIL: mono mode routed a note to board 1\n";
+            return false;
+        }
+    }
+    if (router.heldCount(0) != 4 || router.heldCount(1) != 0) {
+        std::cerr << "  FAIL: mono mode held counts wrong\n";
+        return false;
+    }
+    TX802Board monoBoard;
+    if (monoBoard.isChannelMono(0, 60)) {
+        std::cerr << "  FAIL: default factory board should be polyphonic on ch 0\n";
+        return false;
+    }
+    auto monoSram = monoBoard.saveSramState();
+    monoSram[0xAC] = 1;
+    monoBoard.loadSramState(monoSram);
+    if (!monoBoard.isChannelMono(0, 60)) {
+        std::cerr << "  FAIL: setting TG 0 $AC=1 must report mono on ch 0\n";
+        return false;
+    }
+
+    // Dual YM2604_OPS2: 32 simultaneous voices active and identical single-voice loudness vs 1 board.
+    auto setupBoard = [](YM2604_OPS2& s) {
+        auto send = [&](uint8_t cmd, std::initializer_list<uint8_t> d) {
+            s.receiveSubCpuByte(false, cmd);
+            for (uint8_t b : d) s.receiveSubCpuByte(true, b);
+        };
+        s.setHostSampleRate(48000.0);
+        s.setMixLatch1(0x00);
+        s.setMixLatch2(0x00);
+        for (uint8_t tg = 0; tg < 8; ++tg) {
+            send(0x5F, {tg});
+            send(0x0F, {static_cast<uint8_t>(0x40u | tg)});
+            send(0x0E, {5});
+            send(0x00, {63, 63, 63, 40});
+            send(0x04, {0, 0, 0, 63});
+            send(0x08, {0, 0});
+            send(0x0B, {0x40});
+            send(0x57, {static_cast<uint8_t>(tg * 2 + 1), 17});
+            send(0x4F, {tg});
+            send(0x3A, {0, 0});
+            for (uint8_t v = 0; v < 2; ++v) {
+                const uint8_t vi = static_cast<uint8_t>(tg * 2 + v);
+                send(0x1E, {vi});
+                send(0x1F, {31 << 3});
+            }
+        }
+    };
+    auto triggerVoice = [](YM2604_OPS2& s, uint8_t vIdx, uint16_t pitch) {
+        auto send = [&](uint8_t cmd, std::initializer_list<uint8_t> d) {
+            s.receiveSubCpuByte(false, cmd);
+            for (uint8_t b : d) s.receiveSubCpuByte(true, b);
+        };
+        send(0x72, {vIdx});
+        send(0x73, {static_cast<uint8_t>(pitch >> 8), static_cast<uint8_t>(pitch & 0xFF)});
+        send(0x74, {static_cast<uint8_t>(pitch >> 8), static_cast<uint8_t>(pitch & 0xFF)});
+        send(0x75, {255, 255, 255, 255, 255, 0x0F});
+        send(0x81, {static_cast<uint8_t>(vIdx << 2)});
+    };
+
+    YM2604_OPS2 singleBoard, stacked0, stacked1;
+    setupBoard(singleBoard);
+    setupBoard(stacked0);
+    setupBoard(stacked1);
+    triggerVoice(singleBoard, 0, 0xA32C);
+    triggerVoice(stacked0, 0, 0xA32C);
+    std::vector<float> sL(1024), sR(1024), b0L(1024), b0R(1024), b1L(1024), b1R(1024);
+    singleBoard.renderBlock(sL.data(), sR.data(), 1024);
+    stacked0.renderBlock(b0L.data(), b0R.data(), 1024);
+    stacked1.renderBlock(b1L.data(), b1R.data(), 1024);
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < 1024; ++i)
+        maxDiff = std::max(maxDiff, std::abs(sL[i] - (b0L[i] + b1L[i])));
+    if (maxDiff > 1.0e-6f) {
+        std::cerr << "  FAIL: single-voice loudness differs from 1 board (maxDiff=" << maxDiff << ")\n";
+        return false;
+    }
+    for (uint8_t v = 0; v < 16; ++v) {
+        triggerVoice(stacked0, v, static_cast<uint16_t>(0x9000 + v * 170));
+        triggerVoice(stacked1, v, static_cast<uint16_t>(0x9080 + v * 170));
+    }
+    stacked0.renderBlock(b0L.data(), b0R.data(), 512);
+    stacked1.renderBlock(b1L.data(), b1R.data(), 512);
+    const int totalVoices = stacked0.getTelemetry().totalActiveVoices + stacked1.getTelemetry().totalActiveVoices;
+    if (totalVoices != 32 || !stacked0.hasActiveVoices() || !stacked1.hasActiveVoices()) {
+        std::cerr << "  FAIL: expected 32 active voices across 2 stacked boards, got " << totalVoices << "\n";
+        return false;
+    }
+
+    std::cout << "  PASS (32-voice routing, Note Off ownership, sustain, mono, 0 dB single-voice parity)\n";
+    return true;
+}
+
 int main(int argc, char** argv) {
     if (!testCpuIsa()) return 1;
     if (!testDspRegressions()) return 1;
     if (!testSafetyLimiterSoftClipKnee()) return 1;
+    if (!testDualBoardRouting()) return 1;
     if (argc > 1 && std::string(argv[1]) == "--cpu-only") return 0;
 
     std::string romPath = (argc > 1)

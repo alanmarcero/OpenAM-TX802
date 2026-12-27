@@ -56,6 +56,7 @@ public:
         uint64_t keyOnCount = 0;
     };
     Telemetry getTelemetry() const;
+    bool hasActiveVoices() const noexcept;
     void decayMeters(float factor = 0.88f);
 
 private:

@@ -1,5 +1,10 @@
 # OpenAM-TX802 changes
 
+## 1.1.6
+- Doubled polyphony from 16 to 32 voices by default via dual stacked 16-voice TX802 motherboards with per-channel least-busy/round-robin Note On routing, exact `(channel, note)` Note Off ownership, mono-mode preservation, mirrored ROM/patch/SysEx/CC/wheel/sustain state, identical single-voice loudness, and idle sleep gating on the secondary board so it uses near-zero CPU when silent while letting release tails decay cleanly.
+- Excluded `python`, `python3*`, and `pythonw` helper processes from overwriting `LastSessionState`.
+- Verified the Windows VST3 binary exists and is non-empty before `pluginval` and release packaging in CI.
+
 ## 1.1.5
 - Scaled the Extended Settings overlay cleanly inside compact and keyboard-hidden viewports so bottom controls never clip, and widened the `A>B` toolbar button.
 - Refreshed the FM Editor overlay live at 15 Hz from host automation and MIDI CC changes, and guarded shelf and overlay buttons against right-click and Alt-click activation.

@@ -923,6 +923,30 @@ uint8_t TX802Board::tgGroupMaster(int tg0to7) const {
     return sram_[0x1800 + std::clamp(tg0to7, 0, 7)] & 7;
 }
 
+bool TX802Board::hasActivePanelKeys() const noexcept {
+    if (!scheduledReleases_.empty())
+        return true;
+    return std::any_of(keyMatrix_.begin(), keyMatrix_.end(), [](uint8_t row) { return row != 0; });
+}
+
+bool TX802Board::isChannelMono(uint8_t ch0to15, uint8_t note0to127) const noexcept {
+    const uint8_t ch = ch0to15 & 0x0Fu;
+    const uint8_t note = note0to127 & 0x7Fu;
+    for (int t = 0; t < 8; ++t) {
+        const uint8_t rxCh = sram_[0x1808 + static_cast<size_t>(t)];
+        if (rxCh != ch && rxCh != 16)
+            continue;
+        const uint8_t lo = sram_[0x1830 + static_cast<size_t>(t)];
+        const uint8_t hi = sram_[0x1838 + static_cast<size_t>(t)];
+        if (note < lo || note > hi)
+            continue;
+        const uint8_t master = sram_[0x1800 + static_cast<size_t>(t)] & 7u;
+        if ((sram_[static_cast<size_t>(master) * 0x200 + 0xAC] & 1u) != 0)
+            return true;
+    }
+    return false;
+}
+
 void TX802Board::inspectTgVoiceFixed(int tg0to7, char* voiceNameDst, size_t voiceNameSize,
                                      uint8_t& algorithm, uint8_t& feedback, uint8_t& opEnableMask,
                                      uint8_t& lfoWave, uint8_t& lfoSpeed, bool& monoMode,

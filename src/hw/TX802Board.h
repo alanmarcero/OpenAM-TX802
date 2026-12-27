@@ -5,6 +5,7 @@
 #include "CompanionDataRom.h"
 #include "../dsp/YM2604_OPS2.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -165,6 +166,11 @@ public:
                              std::array<VoiceInspector::OpInfo, 6>& ops) const noexcept;
 
     // Direct hardware inspection
+    bool hasPendingMidiRx() const noexcept { return !midiRxFifo_.empty(); }
+    size_t pendingMidiRxCount() const noexcept { return midiRxFifo_.size(); }
+    bool hasActivePanelKeys() const noexcept;
+    bool isChannelMono(uint8_t ch0to15, uint8_t note0to127) const noexcept;
+
     HD63B03Y& cpu() { return cpu_; }
     const HD63B03Y& cpu() const { return cpu_; }
     const HD44780& lcd() const { return lcd_; }
@@ -222,6 +228,117 @@ private:
     double cpuCycleAccum_ = 0.0;
 
     std::function<void(uint8_t)> midiOutCb_;
+};
+
+// Tracks (channel, note) -> board ownership and least-busy / round-robin routing
+// across two stacked 16-voice TX802 boards (32 voices total).
+class DualBoardRouter {
+public:
+    static constexpr int kNumBoards = 2;
+
+    DualBoardRouter() { reset(); }
+
+    void reset() noexcept {
+        for (auto& ch : noteOwner_) ch.fill(-1);
+        for (auto& ch : chHeld_) ch.fill(0);
+        for (auto& ch : chSustained_) ch.fill(0);
+        boardHeld_.fill(0);
+        boardSustained_.fill(0);
+        sustainDown_.fill(false);
+        nextBoard_.fill(0);
+    }
+
+    int routeNoteOn(uint8_t ch, uint8_t note, bool monoMode,
+                    int activeVoices0, int activeVoices1) noexcept {
+        const size_t c = ch & 0x0Fu;
+        const size_t n = note & 0x7Fu;
+        const int prev = noteOwner_[c][n];
+        if (prev >= 0)
+            return prev;
+
+        int target = 0;
+        if (!monoMode) {
+            const int load0 = std::max(boardHeld_[0] + boardSustained_[0], activeVoices0);
+            const int load1 = std::max(boardHeld_[1] + boardSustained_[1], activeVoices1);
+            target = nextBoard_[c];
+            if (load0 < load1)
+                target = 0;
+            if (load1 < load0)
+                target = 1;
+            nextBoard_[c] = target ^ 1;
+        }
+
+        noteOwner_[c][n] = static_cast<int8_t>(target);
+        ++chHeld_[c][static_cast<size_t>(target)];
+        ++boardHeld_[static_cast<size_t>(target)];
+        return target;
+    }
+
+    int routeNoteOff(uint8_t ch, uint8_t note) noexcept {
+        const size_t c = ch & 0x0Fu;
+        const size_t n = note & 0x7Fu;
+        const int owner = noteOwner_[c][n];
+        if (owner < 0)
+            return -1;
+        releaseOwner(c, n, owner);
+        if (sustainDown_[c]) {
+            ++chSustained_[c][static_cast<size_t>(owner)];
+            ++boardSustained_[static_cast<size_t>(owner)];
+        }
+        return owner;
+    }
+
+    void setSustain(uint8_t ch, bool down) noexcept {
+        const size_t c = ch & 0x0Fu;
+        sustainDown_[c] = down;
+        if (down)
+            return;
+        for (size_t b = 0; b < kNumBoards; ++b) {
+            boardSustained_[b] = std::max(0, boardSustained_[b] - chSustained_[c][b]);
+            chSustained_[c][b] = 0;
+        }
+    }
+
+    template <typename Fn>
+    void releaseChannel(uint8_t ch, Fn&& onHeldNote) {
+        const size_t c = ch & 0x0Fu;
+        for (size_t n = 0; n < 128; ++n) {
+            const int owner = noteOwner_[c][n];
+            if (owner < 0)
+                continue;
+            onHeldNote(owner, static_cast<uint8_t>(n));
+            releaseOwner(c, n, owner);
+        }
+        setSustain(ch, false);
+    }
+
+    int heldCount(int boardIdx) const noexcept {
+        return (boardIdx == 0 || boardIdx == 1) ? boardHeld_[static_cast<size_t>(boardIdx)] : 0;
+    }
+
+    int sustainedCount(int boardIdx) const noexcept {
+        return (boardIdx == 0 || boardIdx == 1) ? boardSustained_[static_cast<size_t>(boardIdx)] : 0;
+    }
+
+    int ownerOf(uint8_t ch, uint8_t note) const noexcept {
+        return noteOwner_[ch & 0x0Fu][note & 0x7Fu];
+    }
+
+private:
+    void releaseOwner(size_t c, size_t n, int owner) noexcept {
+        noteOwner_[c][n] = -1;
+        const auto b = static_cast<size_t>(owner);
+        chHeld_[c][b] = std::max(0, chHeld_[c][b] - 1);
+        boardHeld_[b] = std::max(0, boardHeld_[b] - 1);
+    }
+
+    std::array<std::array<int8_t, 128>, 16> noteOwner_{};
+    std::array<std::array<int, kNumBoards>, 16> chHeld_{};
+    std::array<std::array<int, kNumBoards>, 16> chSustained_{};
+    std::array<int, kNumBoards> boardHeld_{};
+    std::array<int, kNumBoards> boardSustained_{};
+    std::array<bool, 16> sustainDown_{};
+    std::array<int, 16> nextBoard_{};
 };
 
 } // namespace tx802

@@ -168,9 +168,15 @@ public:
     // Access board for offscreen test/screenshot tools
     void lockAndRunBoard(std::function<void(TX802Board&)> fn);
 
-    // Helper for regression tests verifying streaming MidiOutFramer and LastSessionState
+    static constexpr int kNumBoards = DualBoardRouter::kNumBoards;
+    static constexpr int kMaxVoices = kNumBoards * YM2604_OPS2::NUM_VOICES;
+
+    // Helpers for regression tests verifying MidiOutFramer, dual-board routing and LastSessionState
     void injectRawMidiOutByteForTest(uint8_t b) { midiOutRing_.push(b); }
     suite::LastSessionState& lastSessionForTesting() { return lastSession_; }
+    const DualBoardRouter& boardRouterForTesting() const { return boardRouter_; }
+    uint64_t board1StepCountForTesting() const { return board1StepCount_; }
+    TX802Board& boardForTesting(int idx) { return (idx == 1) ? board1_ : board_; }
 
 private:
     struct UiCmd {
@@ -252,6 +258,10 @@ private:
     bool tryLoadZipArchive(const juce::File& zipFile, juce::String& msg);
     void enqueueUiCmd(const UiCmd& cmd);
     void drainUiCommandsLocked();
+    void sendNoteOnLocked(uint8_t ch, uint8_t note, uint8_t velocity);
+    void sendNoteOffLocked(uint8_t ch, uint8_t note, uint8_t releaseVel = 0);
+    void sendMirrorMidiLocked(const uint8_t* data, size_t len);
+    void resetDualRoutingLocked();
     void publishSnapshotLocked(float peakL, float peakR, float grDb, bool clipped, float cpuPct);
     void buildShowcaseSnapshot(UiSnapshotPod& pod) const;
     juce::MemoryBlock capturePatchStateBlock();
@@ -278,6 +288,16 @@ private:
 
     mutable std::mutex boardMutex_;
     TX802Board board_;
+    TX802Board board1_;
+    DualBoardRouter boardRouter_;
+    static constexpr int kBoard1Chunk = 256;
+    static constexpr double kBoard1SyncWakeSec = 0.10;
+    std::array<float, kBoard1Chunk> board1ScratchL_{};
+    std::array<float, kBoard1Chunk> board1ScratchR_{};
+    std::array<std::array<float, kBoard1Chunk>, 8> board1TgScratch_{};
+    int board1WakeSamples_ = 0;
+    uint64_t board1StepCount_ = 0;
+    bool diagMode_ = false;
     suite::SpscRing<UiCmd, 256> uiCmdFifo_;
     suite::SpscRing<uint8_t, 4096> midiOutRing_;
     suite::MidiOutFramer<4096> midiOutFramer_;

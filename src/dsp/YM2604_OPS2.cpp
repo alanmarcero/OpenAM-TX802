@@ -1180,6 +1180,10 @@ YM2604_OPS2::Telemetry YM2604_OPS2::getTelemetry() const {
     return t;
 }
 
+bool YM2604_OPS2::hasActiveVoices() const noexcept {
+    return std::any_of(voices_.begin(), voices_.end(), [](const Voice& v) { return v.active; });
+}
+
 void YM2604_OPS2::decayMeters(float factor) {
     for (auto& p : tgPeak_) p *= factor;
     peakL_ *= factor;
