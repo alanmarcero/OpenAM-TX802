@@ -678,6 +678,10 @@ bool runVerifyUiSuite() {
         collectComponents(*txEd, bars);
         if (bars.size() != 1)
             return fail("Editor must show one toolbar");
+        std::vector<suite::HoverInfoBar*> hoverBars;
+        collectComponents(*txEd, hoverBars);
+        if (hoverBars.size() != 1 || hoverBars[0]->versionText() != "v" JucePlugin_VersionString)
+            return fail("HoverInfoBar must display the plugin version string");
         for (const float scale : {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f}) {
             txEd->applyScale(scale);
             if (txEd->getLocalArea(bars[0], bars[0]->getLocalBounds().toFloat()).getRight() > static_cast<float>(txEd->getWidth()) + 0.5f)

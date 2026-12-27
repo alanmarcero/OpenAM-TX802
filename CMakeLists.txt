@@ -195,6 +195,7 @@ if(TX802_BUILD_PLUGIN)
         JUCE_DISPLAY_SPLASH_SCREEN=0
         JUCE_REPORT_APP_USAGE=0
         JucePlugin_Name="OpenAM-TX802"
+        JucePlugin_VersionString="${TX802_VERSION}"
         JucePlugin_IsSynth=1
         JucePlugin_WantsMidiInput=1
         JucePlugin_ProducesMidiOutput=1

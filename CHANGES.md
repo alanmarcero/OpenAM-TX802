@@ -1,5 +1,8 @@
 # OpenAM-TX802 changes
 
+## 1.1.7
+- Displayed the plugin version (`v1.1.7`) in the bottom-right corner of the hover info bar, clear of the window resize grip.
+
 ## 1.1.6
 - Doubled polyphony from 16 to 32 voices by default via dual stacked 16-voice TX802 motherboards with per-channel least-busy/round-robin Note On routing, exact `(channel, note)` Note Off ownership, mono-mode preservation, mirrored ROM/patch/SysEx/CC/wheel/sustain state, identical single-voice loudness, and idle sleep gating on the secondary board so it uses near-zero CPU when silent while letting release tails decay cleanly.
 - Excluded `python`, `python3*`, and `pythonw` helper processes from overwriting `LastSessionState`.
