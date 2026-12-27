@@ -47,6 +47,9 @@ add_library(tx802_core STATIC
 )
 target_include_directories(tx802_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set_target_properties(tx802_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(tx802_core PRIVATE /O2 /clang:-O3)
+endif()
 
 # Headless hardware verification test
 add_executable(test_tx802_hw tests/test_tx802_hw.cpp)
@@ -153,6 +156,10 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_recommended_warning_flags
     )
 
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(OpenAM_TX802 PUBLIC /O2 /clang:-O3)
+    endif()
+
     openam_configure_audio_drivers(OpenAM_TX802)
     openam_attach_low_latency_standalone(OpenAM_TX802 "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
     openam_add_clap_target(OpenAM_TX802 "com.alanmarcero.openamtx802" instrument synthesizer stereo)
@@ -211,6 +218,10 @@ if(TX802_BUILD_PLUGIN)
         juce::juce_opengl
         juce::juce_dsp
     )
+
+    if(MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(render_screenshot PRIVATE /O2 /clang:-O3)
+    endif()
 
     add_test(NAME tx802_ui_suite_checks COMMAND render_screenshot --verify-ui)
 endif()

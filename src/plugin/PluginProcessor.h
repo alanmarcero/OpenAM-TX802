@@ -140,6 +140,7 @@ public:
     struct UiSnapshot {
         HD44780::Snapshot lcd{};
         std::array<TgInfo, 8> tgs{};
+        std::array<TX802Board::VoiceInspector, 8> tgVoices{};
         TX802Board::VoiceInspector voiceInspector{};
         int totalActiveVoices = 0;
         float peakL = 0.0f;
@@ -219,9 +220,21 @@ private:
         int activeVoices = 0;
     };
 
+    struct TgVoicePod {
+        char voiceName[12]{};
+        uint8_t algorithm = 0;
+        uint8_t feedback = 0;
+        uint8_t opEnableMask = 0x3F;
+        uint8_t lfoWave = 0;
+        uint8_t lfoSpeed = 35;
+        bool monoMode = false;
+        std::array<TX802Board::VoiceInspector::OpInfo, 6> ops{};
+    };
+
     struct UiSnapshotPod {
         HD44780::Snapshot lcd{};
         std::array<TgInfoPod, 8> tgs{};
+        std::array<TgVoicePod, 8> tgVoices{};
         char inspectorVoiceName[12]{};
         uint8_t inspectorAlgorithm = 0;
         uint8_t inspectorFeedback = 0;
@@ -307,7 +320,9 @@ private:
     suite::SpscRing<UiCmd, 256> uiCmdFifo_;
     suite::SpscRing<uint8_t, 4096> midiOutRing_;
     suite::MidiOutFramer<4096> midiOutFramer_;
+    using PerfNameTable = std::array<std::array<char, 21>, 64>;
     mutable suite::TripleBuffer<UiSnapshotPod> snapPodBuf_;
+    mutable suite::TripleBuffer<PerfNameTable> perfNamesBuf_;
     suite::TripleBuffer<suite::RtSettings> rtSettingsBuf_;
 
     std::array<std::atomic<bool>, 32> latchedKeys_{};

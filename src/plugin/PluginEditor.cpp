@@ -877,10 +877,8 @@ public:
 
     void syncFromBoard() {
         suppress_ = true;
-        TX802Board::VoiceInspector vi;
-        proc_.lockAndRunBoard([&](TX802Board& b) {
-            vi = b.inspectTgVoice(activeTg_);
-        });
+        const auto snap = proc_.getUiSnapshot();
+        const auto& vi = snap.tgVoices[static_cast<size_t>(std::clamp(activeTg_, 0, 7))];
         algSlider_.setValue(static_cast<double>(vi.algorithm + 1), juce::dontSendNotification);
         fbSlider_.setValue(static_cast<double>(vi.feedback), juce::dontSendNotification);
         for (int i = 0; i < 6; ++i) {

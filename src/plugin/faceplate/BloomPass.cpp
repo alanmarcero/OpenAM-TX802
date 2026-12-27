@@ -217,64 +217,83 @@ void BloomPass::kawaseCpu(juce::Image& image) {
     const int w = image.getWidth();
     const int h = image.getHeight();
     const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
-    std::vector<float> bufA(n * 4);
-    std::vector<float> bufB(n * 4);
+    thread_local std::vector<float> bufA;
+    thread_local std::vector<float> bufB;
+    bufA.resize(n * 4);
+    bufB.resize(n * 4);
     {
         juce::Image::BitmapData in(image, juce::Image::BitmapData::readOnly);
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const auto* p = in.getLinePointer(y) + static_cast<size_t>(x) * static_cast<size_t>(in.pixelStride);
-                float* d = bufA.data() + (static_cast<size_t>(y * w + x) * 4);
+        const size_t stride = static_cast<size_t>(in.pixelStride);
+        int y = 0;
+        while (y < h) {
+            const auto* row = in.getLinePointer(y);
+            float* d = bufA.data() + static_cast<size_t>(y * w) * 4;
+            int x = 0;
+            while (x < w) {
+                const auto* p = row + static_cast<size_t>(x) * stride;
                 d[0] = p[0];
                 d[1] = p[1];
                 d[2] = p[2];
                 d[3] = p[3];
+                d += 4;
+                ++x;
             }
+            ++y;
         }
     }
 
     float* src = bufA.data();
     float* dst = bufB.data();
-    for (int pass = 0; pass < BloomParams::kIterations; ++pass) {
+    int pass = 0;
+    while (pass < BloomParams::kIterations) {
         const int offset = BloomParams::kKawaseOffset[pass];
         // The last pass keeps a higher center weight so a single texel stays the peak.
         const float centerW = pass == BloomParams::kIterations - 1 ? 1.4f : 1.0f;
-        const float div = centerW + 4.0f;
-        const int taps[4][2] = { { -offset, -offset }, { offset, -offset }, { -offset, offset }, { offset, offset } };
-        for (int y = 0; y < h; ++y) {
-            for (int x = 0; x < w; ++x) {
-                const float* c = src + (static_cast<size_t>(y * w + x) * 4);
-                float acc[4] = { c[0] * centerW, c[1] * centerW, c[2] * centerW, c[3] * centerW };
-                for (const auto& tap : taps) {
-                    const int sx = std::clamp(x + tap[0], 0, w - 1);
-                    const int sy = std::clamp(y + tap[1], 0, h - 1);
-                    const float* p = src + (static_cast<size_t>(sy * w + sx) * 4);
-                    acc[0] += p[0];
-                    acc[1] += p[1];
-                    acc[2] += p[2];
-                    acc[3] += p[3];
-                }
-                float* o = dst + (static_cast<size_t>(y * w + x) * 4);
-                o[0] = acc[0] / div;
-                o[1] = acc[1] / div;
-                o[2] = acc[2] / div;
-                o[3] = acc[3] / div;
+        const float invDiv = 1.0f / (centerW + 4.0f);
+        int y = 0;
+        while (y < h) {
+            const size_t sy0 = static_cast<size_t>(std::clamp(y - offset, 0, h - 1) * w) * 4;
+            const size_t sy1 = static_cast<size_t>(std::clamp(y + offset, 0, h - 1) * w) * 4;
+            const size_t cy = static_cast<size_t>(y * w) * 4;
+            int x = 0;
+            while (x < w) {
+                const size_t sx0 = static_cast<size_t>(std::clamp(x - offset, 0, w - 1)) * 4;
+                const size_t sx1 = static_cast<size_t>(std::clamp(x + offset, 0, w - 1)) * 4;
+                const float* c = src + cy + static_cast<size_t>(x) * 4;
+                const float* p00 = src + sy0 + sx0;
+                const float* p10 = src + sy0 + sx1;
+                const float* p01 = src + sy1 + sx0;
+                const float* p11 = src + sy1 + sx1;
+                float* o = dst + cy + static_cast<size_t>(x) * 4;
+                o[0] = (c[0] * centerW + p00[0] + p10[0] + p01[0] + p11[0]) * invDiv;
+                o[1] = (c[1] * centerW + p00[1] + p10[1] + p01[1] + p11[1]) * invDiv;
+                o[2] = (c[2] * centerW + p00[2] + p10[2] + p01[2] + p11[2]) * invDiv;
+                o[3] = (c[3] * centerW + p00[3] + p10[3] + p01[3] + p11[3]) * invDiv;
+                ++x;
             }
+            ++y;
         }
         std::swap(src, dst);
+        ++pass;
     }
 
     juce::Image::BitmapData out(image, juce::Image::BitmapData::writeOnly);
-    for (int y = 0; y < h; ++y) {
-        for (int x = 0; x < w; ++x) {
-            const float* s = src + (static_cast<size_t>(y * w + x) * 4);
-            auto* o = out.getLinePointer(y) + static_cast<size_t>(x) * static_cast<size_t>(out.pixelStride);
-            for (int c = 0; c < 3; ++c) {
-                const int q = std::clamp(static_cast<int>(std::lround(s[c])), 0, 255);
-                o[c] = static_cast<juce::uint8>(q);
-            }
+    const size_t outStride = static_cast<size_t>(out.pixelStride);
+    int y = 0;
+    while (y < h) {
+        auto* row = out.getLinePointer(y);
+        const float* s = src + static_cast<size_t>(y * w) * 4;
+        int x = 0;
+        while (x < w) {
+            auto* o = row + static_cast<size_t>(x) * outStride;
+            o[0] = static_cast<juce::uint8>(std::clamp(static_cast<int>(s[0] + 0.5f), 0, 255));
+            o[1] = static_cast<juce::uint8>(std::clamp(static_cast<int>(s[1] + 0.5f), 0, 255));
+            o[2] = static_cast<juce::uint8>(std::clamp(static_cast<int>(s[2] + 0.5f), 0, 255));
             o[3] = 255;
+            s += 4;
+            ++x;
         }
+        ++y;
     }
 }
 
@@ -287,33 +306,55 @@ void BloomPass::addInto(juce::Image& target, const juce::Image& blurredLowRes) {
     if (tw < 1 || th < 1 || sw < 1 || sh < 1) return;
     juce::Image::BitmapData dst(target, juce::Image::BitmapData::readWrite);
     juce::Image::BitmapData src(blurredLowRes, juce::Image::BitmapData::readOnly);
-    auto sample = [&](float fx, float fy, int c) {
-        fx = std::clamp(fx, 0.0f, static_cast<float>(sw - 1));
-        fy = std::clamp(fy, 0.0f, static_cast<float>(sh - 1));
-        const int x0 = static_cast<int>(std::floor(fx));
-        const int y0 = static_cast<int>(std::floor(fy));
-        const int x1 = std::min(sw - 1, x0 + 1);
+    const size_t dstStride = static_cast<size_t>(dst.pixelStride);
+    const size_t srcStride = static_cast<size_t>(src.pixelStride);
+    const float scaleX = static_cast<float>(sw) / static_cast<float>(tw);
+    const float scaleY = static_cast<float>(sh) / static_cast<float>(th);
+    const float maxX = static_cast<float>(sw - 1);
+    const float maxY = static_cast<float>(sh - 1);
+
+    int y = 0;
+    while (y < th) {
+        const float fy = std::clamp((static_cast<float>(y) + 0.5f) * scaleY - 0.5f, 0.0f, maxY);
+        const int y0 = static_cast<int>(fy);
         const int y1 = std::min(sh - 1, y0 + 1);
-        const float tx = fx - static_cast<float>(x0);
         const float ty = fy - static_cast<float>(y0);
-        auto ch = [&](int px, int py) {
-            const auto* p = src.getLinePointer(py) + static_cast<size_t>(px) * static_cast<size_t>(src.pixelStride);
-            return static_cast<float>(p[c]);
-        };
-        const float v = (ch(x0, y0) * (1.0f - tx) + ch(x1, y0) * tx) * (1.0f - ty)
-                      + (ch(x0, y1) * (1.0f - tx) + ch(x1, y1) * tx) * ty;
-        return std::clamp(static_cast<int>(std::lround(v)), 0, 255);
-    };
-    for (int y = 0; y < th; ++y) {
-        const float fy = (static_cast<float>(y) + 0.5f) * static_cast<float>(sh) / static_cast<float>(th) - 0.5f;
+        const float wy0 = 1.0f - ty;
+        const float wy1 = ty;
+        const auto* srcRow0 = src.getLinePointer(y0);
+        const auto* srcRow1 = src.getLinePointer(y1);
         auto* dstRow = dst.getLinePointer(y);
-        for (int x = 0; x < tw; ++x) {
-            const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(sw) / static_cast<float>(tw) - 0.5f;
-            auto* d = dstRow + static_cast<size_t>(x) * static_cast<size_t>(dst.pixelStride);
-            for (int c = 0; c < 3; ++c)
-                d[c] = satAdd(d[c], sample(fx, fy, c));
+        int x = 0;
+        while (x < tw) {
+            auto* d = dstRow + static_cast<size_t>(x) * dstStride;
+            const float fx = std::clamp((static_cast<float>(x) + 0.5f) * scaleX - 0.5f, 0.0f, maxX);
+            const int x0 = static_cast<int>(fx);
+            const int x1 = std::min(sw - 1, x0 + 1);
+            const auto* p00 = srcRow0 + static_cast<size_t>(x0) * srcStride;
+            const auto* p10 = srcRow0 + static_cast<size_t>(x1) * srcStride;
+            const auto* p01 = srcRow1 + static_cast<size_t>(x0) * srcStride;
+            const auto* p11 = srcRow1 + static_cast<size_t>(x1) * srcStride;
+            const uint32_t anyRgb = static_cast<uint32_t>(p00[0] | p00[1] | p00[2]
+                                                        | p10[0] | p10[1] | p10[2]
+                                                        | p01[0] | p01[1] | p01[2]
+                                                        | p11[0] | p11[1] | p11[2]);
+            if (anyRgb != 0u) {
+                const float tx = fx - static_cast<float>(x0);
+                const float w00 = (1.0f - tx) * wy0;
+                const float w10 = tx * wy0;
+                const float w01 = (1.0f - tx) * wy1;
+                const float w11 = tx * wy1;
+                const int b0 = static_cast<int>(p00[0] * w00 + p10[0] * w10 + p01[0] * w01 + p11[0] * w11 + 0.5f);
+                const int b1 = static_cast<int>(p00[1] * w00 + p10[1] * w10 + p01[1] * w01 + p11[1] * w11 + 0.5f);
+                const int b2 = static_cast<int>(p00[2] * w00 + p10[2] * w10 + p01[2] * w01 + p11[2] * w11 + 0.5f);
+                d[0] = satAdd(d[0], std::clamp(b0, 0, 255));
+                d[1] = satAdd(d[1], std::clamp(b1, 0, 255));
+                d[2] = satAdd(d[2], std::clamp(b2, 0, 255));
+            }
             d[3] = 255;
+            ++x;
         }
+        ++y;
     }
 }
 

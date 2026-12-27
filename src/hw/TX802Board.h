@@ -99,11 +99,13 @@ public:
 
     // Battery-backed 24 KB SRAM serialization for DAW state save/restore
     std::vector<uint8_t> saveSramState() const;
+    void copySramState(uint8_t* dst) const noexcept;
     bool loadSramState(const std::vector<uint8_t>& state);
 
     // Live unsaved edit-buffer snapshot (TG1..8 voice edit buffers + active performance edit buffer + UI state)
     static constexpr size_t LIVE_EDIT_SIZE = 4096 + 116 + 48;
     std::vector<uint8_t> saveLiveEditBuffer() const;
+    void copyLiveEditBuffer(uint8_t* dst) const noexcept;
     bool loadLiveEditBuffer(const std::vector<uint8_t>& buf);
 
     // Export active TG's live 6-op voice as a spec-compliant 163-byte DX7/TX802 VCED SysEx

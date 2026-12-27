@@ -12,6 +12,14 @@ void HD63B03Y::setBusCallbacks(ReadBusFn r, WriteBusFn w) {
     writeBus_ = std::move(w);
 }
 
+void HD63B03Y::setFastMemory(const uint8_t* rom8000, uint8_t* sram2000,
+                             const uint8_t* bank6000Read, uint8_t* bank6000Write) noexcept {
+    fastRom8000_ = rom8000;
+    fastSram2000_ = sram2000;
+    fastBank6000Read_ = bank6000Read;
+    fastBank6000Write_ = bank6000Write;
+}
+
 void HD63B03Y::setPortCallbacks(PortReadFn pr, PortWriteFn pw) {
     portRead_ = std::move(pr);
     portWrite_ = std::move(pw);
@@ -204,10 +212,16 @@ void HD63B03Y::writeInternalReg(uint8_t reg, uint8_t val) {
 }
 
 uint8_t HD63B03Y::readByte(uint16_t addr) {
+    if (addr >= 0x8000 && fastRom8000_ != nullptr)
+        return fastRom8000_[addr - 0x8000];
     if (addr < 0x0028)
         return readInternalReg(static_cast<uint8_t>(addr));
     if (addr >= 0x0040 && addr <= 0x013F)
         return iram_[addr - 0x0040];
+    if (addr >= 0x2000 && addr < 0x6000 && fastSram2000_ != nullptr)
+        return fastSram2000_[addr - 0x2000];
+    if (addr >= 0x6000 && addr < 0x8000 && fastBank6000Read_ != nullptr)
+        return fastBank6000Read_[addr - 0x6000];
     if (readBus_)
         return readBus_(addr);
     return 0xFF;
@@ -222,6 +236,16 @@ void HD63B03Y::writeByte(uint16_t addr, uint8_t val) {
         iram_[addr - 0x0040] = val;
         return;
     }
+    if (addr >= 0x2000 && addr < 0x6000 && fastSram2000_ != nullptr) {
+        fastSram2000_[addr - 0x2000] = val;
+        return;
+    }
+    if (addr >= 0x6000 && addr < 0x8000 && fastBank6000Write_ != nullptr) {
+        fastBank6000Write_[addr - 0x6000] = val;
+        return;
+    }
+    if (addr >= 0x8000 && fastRom8000_ != nullptr)
+        return;
     if (writeBus_)
         writeBus_(addr, val);
 }

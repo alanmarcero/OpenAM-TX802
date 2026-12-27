@@ -14,6 +14,7 @@ TX802Board::TX802Board() {
         [this](uint16_t addr) { return busRead(addr); },
         [this](uint16_t addr, uint8_t val) { busWrite(addr, val); }
     );
+    cpu_.setFastMemory(progRom_.data(), sram_.data(), sram_.data() + 0x4000, sram_.data() + 0x4000);
     cpu_.setPortCallbacks(
         [this](uint8_t reg) { return portRead(reg); },
         [this](uint8_t reg, uint8_t val) { portWrite(reg, val); }
@@ -297,6 +298,7 @@ void TX802Board::initializeFactorySram() {
 
 void TX802Board::powerOn(bool holdDiag89) {
     bankReg_ = 0;
+    cpu_.setFastMemory(progRom_.data(), sram_.data(), sram_.data() + 0x4000, sram_.data() + 0x4000);
     port2Ddr_ = 0x80;
     port2Data_ = 0xFF;
     port5Data_ = 0xF7;
@@ -460,9 +462,19 @@ void TX802Board::busWrite(uint16_t addr, uint8_t val) {
         return;
     }
     switch (addr) {
-        case 0x1200:
+        case 0x1200: {
             bankReg_ = val;
+            const uint8_t* bankR = nullptr;
+            uint8_t* bankW = nullptr;
+            if (val == 0x00) {
+                bankR = sram_.data() + 0x4000;
+                bankW = sram_.data() + 0x4000;
+            }
+            if (val >= 0x10 && val <= 0x13)
+                bankR = dataRom_.raw().data() + (static_cast<size_t>(val - 0x10) << 13);
+            cpu_.setFastMemory(progRom_.data(), sram_.data(), bankR, bankW);
             break;
+        }
         case 0x1600:
             lcd_.writeCommand(val);
             break;
@@ -653,6 +665,12 @@ std::vector<uint8_t> TX802Board::saveSramState() const {
     return std::vector<uint8_t>(sram_.begin(), sram_.end());
 }
 
+void TX802Board::copySramState(uint8_t* dst) const noexcept {
+    if (dst == nullptr)
+        return;
+    std::memcpy(dst, sram_.data(), SRAM_SIZE);
+}
+
 bool TX802Board::loadSramState(const std::vector<uint8_t>& state) {
     if (state.size() != SRAM_SIZE)
         return false;
@@ -662,10 +680,16 @@ bool TX802Board::loadSramState(const std::vector<uint8_t>& state) {
 
 std::vector<uint8_t> TX802Board::saveLiveEditBuffer() const {
     std::vector<uint8_t> buf(LIVE_EDIT_SIZE, 0);
-    std::memcpy(buf.data(), &sram_[0x0000], 4096);           // TG1..8 live voice edit buffers ($2000..$2FFF)
-    std::memcpy(buf.data() + 4096, &sram_[0x1800], 116);     // Active Performance edit buffer ($3800..$3873)
-    std::memcpy(buf.data() + 4096 + 116, &sram_[0x3964], 48); // Active UI/Perf/TG state ($5964..$5993)
+    copyLiveEditBuffer(buf.data());
     return buf;
+}
+
+void TX802Board::copyLiveEditBuffer(uint8_t* dst) const noexcept {
+    if (dst == nullptr)
+        return;
+    std::memcpy(dst, &sram_[0x0000], 4096);
+    std::memcpy(dst + 4096, &sram_[0x1800], 116);
+    std::memcpy(dst + 4096 + 116, &sram_[0x3964], 48);
 }
 
 bool TX802Board::loadLiveEditBuffer(const std::vector<uint8_t>& buf) {

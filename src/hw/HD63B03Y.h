@@ -30,6 +30,9 @@ public:
     HD63B03Y();
 
     void setBusCallbacks(ReadBusFn r, WriteBusFn w);
+    void setFastMemory(const uint8_t* rom8000, uint8_t* sram2000,
+                       const uint8_t* bank6000Read = nullptr,
+                       uint8_t* bank6000Write = nullptr) noexcept;
     void setPortCallbacks(PortReadFn pr, PortWriteFn pw);
     void setSciTxCallback(SciTxFn tx);
 
@@ -130,6 +133,10 @@ private:
     // Port 6 CSR ($21)
     uint8_t p6csr_ = 0x80; // Bit 7 = IS3F (Sub-CPU ACK ready)
 
+    const uint8_t* fastRom8000_ = nullptr;
+    uint8_t* fastSram2000_ = nullptr;
+    const uint8_t* fastBank6000Read_ = nullptr;
+    uint8_t* fastBank6000Write_ = nullptr;
     ReadBusFn readBus_;
     WriteBusFn writeBus_;
     PortReadFn portRead_;

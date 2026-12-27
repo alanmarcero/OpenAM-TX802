@@ -5,6 +5,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 namespace tx802 {
 
@@ -758,8 +761,22 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     const suite::RtSettings rt = rtSettingsBuf_.read();
 
-    // Non-blocking try_lock on audio thread (zero priority inversion / dropouts)
+    // Non-blocking try_lock with bounded pause-spin on audio thread
     std::unique_lock<std::mutex> lock(boardMutex_, std::try_to_lock);
+    int retry = 0;
+    while (!lock.owns_lock() && retry < 8) {
+        int spin = 0;
+        while (spin < 64) {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+            _mm_pause();
+#elif defined(__aarch64__)
+            __asm__ __volatile__("yield" ::: "memory");
+#endif
+            ++spin;
+        }
+        (void)lock.try_lock();
+        ++retry;
+    }
     if (!lock.owns_lock()) {
         for (const auto meta : midiMessages)
             deferredMidi_.addEvent(meta.data, meta.numBytes, 0);
@@ -1178,6 +1195,14 @@ void OpenAMTX802Processor::buildShowcaseSnapshot(UiSnapshotPod& pod) const {
     pod.inspectorLfoSpeed = vi.lfoSpeed;
     pod.inspectorMonoMode = vi.monoMode;
     pod.inspectorOps = vi.ops;
+    size_t tgIdx = 0;
+    while (tgIdx < 8) {
+        auto& tv = pod.tgVoices[tgIdx];
+        board_.inspectTgVoiceFixed(static_cast<int>(tgIdx), tv.voiceName, sizeof(tv.voiceName),
+                                   tv.algorithm, tv.feedback, tv.opEnableMask,
+                                   tv.lfoWave, tv.lfoSpeed, tv.monoMode, tv.ops);
+        ++tgIdx;
+    }
 
     pod.activeNotes.fill(false);
     pod.activeNotes[60] = true;
@@ -1187,6 +1212,15 @@ void OpenAMTX802Processor::buildShowcaseSnapshot(UiSnapshotPod& pod) const {
 }
 
 void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float grDb, bool clipped, float cpuPct) {
+    PerfNameTable names{};
+    int perfIdx = 0;
+    while (perfIdx < 64) {
+        board_.copyPerformanceName(perfIdx, names[static_cast<size_t>(perfIdx)].data(),
+                                   names[static_cast<size_t>(perfIdx)].size());
+        ++perfIdx;
+    }
+    perfNamesBuf_.publish(names);
+
     UiSnapshotPod pod{};
     if (!board_.isRomLoaded() && previewShowcase_.load(std::memory_order_relaxed)) {
         buildShowcaseSnapshot(pod);
@@ -1224,6 +1258,14 @@ void OpenAMTX802Processor::publishSnapshotLocked(float peakL, float peakR, float
                                pod.inspectorAlgorithm, pod.inspectorFeedback, pod.inspectorOpMask,
                                pod.inspectorLfoWave, pod.inspectorLfoSpeed, pod.inspectorMonoMode,
                                pod.inspectorOps);
+    size_t tgIdx = 0;
+    while (tgIdx < 8) {
+        auto& tv = pod.tgVoices[tgIdx];
+        board_.inspectTgVoiceFixed(static_cast<int>(tgIdx), tv.voiceName, sizeof(tv.voiceName),
+                                   tv.algorithm, tv.feedback, tv.opEnableMask,
+                                   tv.lfoWave, tv.lfoSpeed, tv.monoMode, tv.ops);
+        ++tgIdx;
+    }
 
     pod.mixLatch1 = board_.synth().mixLatch1();
     pod.mixLatch2 = board_.synth().mixLatch2();
@@ -1257,6 +1299,17 @@ OpenAMTX802Processor::UiSnapshot OpenAMTX802Processor::getUiSnapshot() const {
         dst.peak = src.peak;
         dst.led = src.led;
         dst.activeVoices = src.activeVoices;
+
+        const auto& vsrc = pod.tgVoices[static_cast<size_t>(i)];
+        auto& vdst = s.tgVoices[static_cast<size_t>(i)];
+        vdst.voiceName = vsrc.voiceName;
+        vdst.algorithm = vsrc.algorithm;
+        vdst.feedback = vsrc.feedback;
+        vdst.opEnableMask = vsrc.opEnableMask;
+        vdst.lfoWave = vsrc.lfoWave;
+        vdst.lfoSpeed = vsrc.lfoSpeed;
+        vdst.monoMode = vsrc.monoMode;
+        vdst.ops = vsrc.ops;
     }
     s.voiceInspector.voiceName = pod.inspectorVoiceName;
     s.voiceInspector.algorithm = pod.inspectorAlgorithm;
@@ -1464,7 +1517,7 @@ void OpenAMTX802Processor::selectPerformance(int perfIndex0to63) {
 }
 
 int OpenAMTX802Processor::getCurrentProgram() {
-    return static_cast<int>(getUiSnapshot().currentPerf);
+    return static_cast<int>(snapPodBuf_.read().currentPerf);
 }
 
 void OpenAMTX802Processor::setCurrentProgram(int index) {
@@ -1473,12 +1526,9 @@ void OpenAMTX802Processor::setCurrentProgram(int index) {
 
 const juce::String OpenAMTX802Processor::getProgramName(int index) {
     const int idx = std::clamp(index, 0, 63);
-    char nm[24]{};
-    {
-        std::lock_guard<std::mutex> lk(boardMutex_);
-        board_.copyPerformanceName(idx, nm, sizeof(nm));
-    }
-    return juce::String(idx + 1).paddedLeft('0', 2) + " " + juce::String(nm).trimEnd();
+    const auto names = perfNamesBuf_.read();
+    return juce::String(idx + 1).paddedLeft('0', 2) + " "
+         + juce::String(names[static_cast<size_t>(idx)].data()).trimEnd();
 }
 
 juce::String OpenAMTX802Processor::currentPatchDisplayName() const {
@@ -2014,15 +2064,21 @@ void OpenAMTX802Processor::getStateInformation(juce::MemoryBlock& destData) {
     if (auto apvtsXml = apvtsState.createXml())
         root->addChildElement(apvtsXml.release());
 
+    std::vector<uint8_t> sram(TX802Board::SRAM_SIZE);
+    std::vector<uint8_t> liveEdit(TX802Board::LIVE_EDIT_SIZE);
+    juce::String romPathCopy;
+    int currentPerf = 0;
     {
         std::lock_guard<std::mutex> lk(boardMutex_);
-        const auto sram = board_.saveSramState();
-        const auto liveEdit = board_.saveLiveEditBuffer();
-        root->setAttribute("sramBase64", juce::Base64::toBase64(sram.data(), sram.size()));
-        root->setAttribute("liveEditB64", juce::Base64::toBase64(liveEdit.data(), liveEdit.size()));
-        root->setAttribute("romPath", loadedRomPath_);
-        root->setAttribute("currentPerf", static_cast<int>(board_.currentPerformanceNumber()));
+        board_.copySramState(sram.data());
+        board_.copyLiveEditBuffer(liveEdit.data());
+        romPathCopy = loadedRomPath_;
+        currentPerf = static_cast<int>(board_.currentPerformanceNumber());
     }
+    root->setAttribute("sramBase64", juce::Base64::toBase64(sram.data(), sram.size()));
+    root->setAttribute("liveEditB64", juce::Base64::toBase64(liveEdit.data(), liveEdit.size()));
+    root->setAttribute("romPath", romPathCopy);
+    root->setAttribute("currentPerf", currentPerf);
 
     if (auto extXml = extSettings_.toXml())
         root->addChildElement(extXml.release());

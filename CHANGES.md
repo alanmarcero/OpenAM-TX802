@@ -1,5 +1,8 @@
 # OpenAM-TX802 changes
 
+## 1.1.8
+- Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `HD63B03Y` direct ROM/RAM and banked-memory fast paths, removed 30 Hz UI timer `boardMutex_` locking in `FM Edit` overlay sync, and made `getCurrentProgram` and `getProgramName` lock-free.
+
 ## 1.1.7
 - Displayed the plugin version (`v1.1.7`) in the bottom-right corner of the hover info bar, clear of the window resize grip.
 
