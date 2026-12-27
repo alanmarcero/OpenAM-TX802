@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -176,7 +177,7 @@ public:
     suite::LastSessionState& lastSessionForTesting() { return lastSession_; }
     const DualBoardRouter& boardRouterForTesting() const { return boardRouter_; }
     uint64_t board1StepCountForTesting() const { return board1StepCount_; }
-    TX802Board& boardForTesting(int idx) { return (idx == 1) ? board1_ : board_; }
+    TX802Board& boardForTesting(int idx) { return (idx == 1) ? secondary_->board : board_; }
 
 private:
     struct UiCmd {
@@ -286,15 +287,20 @@ private:
     const MidiCcMapping::Entry* ccAuthenticDac_ = nullptr;
     std::array<const MidiCcMapping::Entry*, 8> ccTgVol_{};
 
+    // Heap-owned secondary board + scratch keeps OpenAMTX802Processor compact for 1 MB Windows stacks.
+    struct SecondaryBoard {
+        TX802Board board;
+        static constexpr int kChunk = 256;
+        std::array<float, kChunk> scratchL{};
+        std::array<float, kChunk> scratchR{};
+        std::array<std::array<float, kChunk>, 8> tgScratch{};
+    };
+
     mutable std::mutex boardMutex_;
     TX802Board board_;
-    TX802Board board1_;
+    std::unique_ptr<SecondaryBoard> secondary_ = std::make_unique<SecondaryBoard>();
     DualBoardRouter boardRouter_;
-    static constexpr int kBoard1Chunk = 256;
     static constexpr double kBoard1SyncWakeSec = 0.10;
-    std::array<float, kBoard1Chunk> board1ScratchL_{};
-    std::array<float, kBoard1Chunk> board1ScratchR_{};
-    std::array<std::array<float, kBoard1Chunk>, 8> board1TgScratch_{};
     int board1WakeSamples_ = 0;
     uint64_t board1StepCount_ = 0;
     bool diagMode_ = false;

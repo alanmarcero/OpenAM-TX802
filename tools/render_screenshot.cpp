@@ -374,38 +374,38 @@ bool runVerifyUiSuite() {
 
     // 6e. Dual-board 32-voice routing, idle board 1 gating, sustain/mono handling, and /32 telemetry
     {
-        tx802::OpenAMTX802Processor dualProc;
-        dualProc.prepareToPlay(48000.0, 256);
+        auto dualProc = std::make_unique<tx802::OpenAMTX802Processor>();
+        dualProc->prepareToPlay(48000.0, 256);
 
-        if (!dualProc.buildHardwareRomInfo().dspTelemetry.contains("/32"))
+        if (!dualProc->buildHardwareRomInfo().dspTelemetry.contains("/32"))
             return fail("ROM telemetry must report 32-voice capacity");
 
         juce::AudioBuffer<float> buf(2, 256);
         juce::MidiBuffer midi;
         for (int i = 0; i < 4; ++i) {
             midi.clear();
-            dualProc.processBlock(buf, midi);
+            dualProc->processBlock(buf, midi);
         }
-        if (dualProc.board1StepCountForTesting() != 0)
+        if (dualProc->board1StepCountForTesting() != 0)
             return fail("Idle board 1 must not step during processBlock");
 
         // Route 32 simultaneous poly notes across boards 0 and 1 (16 each).
         midi.clear();
         for (int n = 36; n < 68; ++n)
             midi.addEvent(juce::MidiMessage::noteOn(1, n, static_cast<juce::uint8>(100)), 0);
-        dualProc.processBlock(buf, midi);
-        if (dualProc.boardRouterForTesting().heldCount(0) != 16
-            || dualProc.boardRouterForTesting().heldCount(1) != 16)
+        dualProc->processBlock(buf, midi);
+        if (dualProc->boardRouterForTesting().heldCount(0) != 16
+            || dualProc->boardRouterForTesting().heldCount(1) != 16)
             return fail("32 simultaneous notes must split 16/16 across both boards");
-        if (dualProc.board1StepCountForTesting() == 0)
+        if (dualProc->board1StepCountForTesting() == 0)
             return fail("Board 1 must step once notes are routed to it");
 
-        if (dualProc.getUiSnapshot().romLoaded) {
+        if (dualProc->getUiSnapshot().romLoaded) {
             for (int i = 0; i < 24; ++i) {
                 midi.clear();
-                dualProc.processBlock(buf, midi);
+                dualProc->processBlock(buf, midi);
             }
-            if (dualProc.getUiSnapshot().totalActiveVoices < 28)
+            if (dualProc->getUiSnapshot().totalActiveVoices < 28)
                 return fail("Dual stacked boards with ROM loaded must sustain >24 simultaneous voices");
         }
 
@@ -414,43 +414,43 @@ bool runVerifyUiSuite() {
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 127), 0);
         for (int n = 36; n < 68; ++n)
             midi.addEvent(juce::MidiMessage::noteOff(1, n), 1);
-        dualProc.processBlock(buf, midi);
-        if (dualProc.boardRouterForTesting().heldCount(0) != 0
-            || dualProc.boardRouterForTesting().heldCount(1) != 0
-            || dualProc.boardRouterForTesting().sustainedCount(0) != 16
-            || dualProc.boardRouterForTesting().sustainedCount(1) != 16)
+        dualProc->processBlock(buf, midi);
+        if (dualProc->boardRouterForTesting().heldCount(0) != 0
+            || dualProc->boardRouterForTesting().heldCount(1) != 0
+            || dualProc->boardRouterForTesting().sustainedCount(0) != 16
+            || dualProc->boardRouterForTesting().sustainedCount(1) != 16)
             return fail("Sustained release must preserve 16/16 board ownership");
 
         midi.clear();
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 64, 0), 0);
         midi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 1);
-        dualProc.processBlock(buf, midi);
-        if (dualProc.boardRouterForTesting().sustainedCount(0) != 0
-            || dualProc.boardRouterForTesting().sustainedCount(1) != 0)
+        dualProc->processBlock(buf, midi);
+        if (dualProc->boardRouterForTesting().sustainedCount(0) != 0
+            || dualProc->boardRouterForTesting().sustainedCount(1) != 0)
             return fail("Sustain off / CC 120 must clear sustained board counts");
 
         for (int i = 0; i < 32; ++i) {
             midi.clear();
-            dualProc.processBlock(buf, midi);
+            dualProc->processBlock(buf, midi);
         }
-        const uint64_t settledSteps = dualProc.board1StepCountForTesting();
+        const uint64_t settledSteps = dualProc->board1StepCountForTesting();
         for (int i = 0; i < 4; ++i) {
             midi.clear();
-            dualProc.processBlock(buf, midi);
+            dualProc->processBlock(buf, midi);
         }
-        if (dualProc.board1StepCountForTesting() != settledSteps)
+        if (dualProc->board1StepCountForTesting() != settledSteps)
             return fail("Board 1 must return to idle after notes and sync window finish");
 
         // Mono voice mode keeps all notes on board 0.
-        auto monoSram = dualProc.boardForTesting(0).saveSramState();
+        auto monoSram = dualProc->boardForTesting(0).saveSramState();
         monoSram[0xAC] = 1;
-        dualProc.boardForTesting(0).loadSramState(monoSram);
+        dualProc->boardForTesting(0).loadSramState(monoSram);
         midi.clear();
         for (int n = 48; n < 52; ++n)
             midi.addEvent(juce::MidiMessage::noteOn(1, n, static_cast<juce::uint8>(100)), 0);
-        dualProc.processBlock(buf, midi);
-        if (dualProc.boardRouterForTesting().heldCount(0) != 4
-            || dualProc.boardRouterForTesting().heldCount(1) != 0)
+        dualProc->processBlock(buf, midi);
+        if (dualProc->boardRouterForTesting().heldCount(0) != 4
+            || dualProc->boardRouterForTesting().heldCount(1) != 0)
             return fail("Mono mode must route all notes strictly to board 0");
     }
 
