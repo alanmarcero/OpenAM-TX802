@@ -4,7 +4,7 @@ C++20 hardware-level emulator of the 1987-1988 TX802 8-part multitimbral, 6-oper
 
 ![OpenAM-TX802 studio workstation front panel](docs/screenshots/preview.png)
 
-[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager-releases/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
+[Install plugins with OpenVST Manager](https://github.com/alanmarcero/alan-m-OpenVSTManager/releases/latest) | [All plugins at alanmarcero.com/plugins](https://alanmarcero.com/plugins)
 
 ## Bring your own ROM
 
