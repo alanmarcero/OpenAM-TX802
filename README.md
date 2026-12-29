@@ -77,4 +77,4 @@ Runs the 6-part hardware test suite covering CPU instructions, firmware boot, `T
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Distributed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md).
