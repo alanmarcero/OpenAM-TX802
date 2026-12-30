@@ -772,6 +772,69 @@ bool runVerifyUiSuite() {
             return fail("POWER must be on the 2U plate");
         if (!txEd->cartridgeSlotIsOnFaceForTest())
             return fail("CARTRIDGE must be on the 2U plate");
+
+        // Interactive MIDI Learn: arm, ignore CC 120/121/123, capture CC 0-119 through processBlock,
+        // immediate value apply, flushHostNotification(), unlearn, and banner + Esc cancel.
+        {
+            auto* widthParam = proc.apvts().getParameter("stereoWidth");
+            if (widthParam != nullptr)
+                widthParam->setValueNotifyingHost(widthParam->convertTo0to1(1.0f));
+            const int baseChildren = txEd->getNumChildComponents();
+            proc.midiCc().startLearn("stereoWidth", txEd);
+            if (!proc.midiCc().isLearning("stereoWidth")
+                || widthParam == nullptr
+                || proc.midiCc().learningDisplayName() != widthParam->getName(64)
+                || txEd->getNumChildComponents() != baseChildren + 1)
+                return fail("MIDI Learn did not arm or attach banner to TX802 editor");
+
+            juce::AudioBuffer<float> mlBuf(2, 128);
+            juce::MidiBuffer modeMsgs;
+            modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 1);
+            modeMsgs.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 2);
+            proc.processBlock(mlBuf, modeMsgs);
+            if (!proc.midiCc().isLearning("stereoWidth") || proc.midiCc().assignment("stereoWidth") != -1)
+                return fail("CC 120/121/123 hijacked armed MIDI Learn");
+
+            juce::MidiBuffer cc0;
+            cc0.addEvent(juce::MidiMessage::controllerEvent(1, 0, 127), 0);
+            proc.processBlock(mlBuf, cc0);
+            if (proc.midiCc().isLearning()
+                || proc.midiCc().assignment("stereoWidth") != 0
+                || !proc.midiCc().hasMapping(0)
+                || std::abs(proc.midiCc().valueFor("stereoWidth") - 1.5f) > 0.02f
+                || !proc.midiCc().flushHostNotification()
+                || proc.midiCc().flushHostNotification())
+                return fail("MIDI Learn failed to capture CC 0, apply immediately, or flush host notification");
+
+            proc.midiCc().startLearn("stereoWidth", txEd);
+            juce::MidiBuffer cc74;
+            cc74.addEvent(juce::MidiMessage::controllerEvent(1, 74, 0), 0);
+            proc.processBlock(mlBuf, cc74);
+            if (proc.midiCc().isLearning()
+                || proc.midiCc().assignment("stereoWidth") != 74
+                || std::abs(proc.midiCc().valueFor("stereoWidth")) > 0.02f
+                || !proc.midiCc().flushHostNotification()
+                || proc.midiCc().hasMapping(0))
+                return fail("MIDI Learn failed to rebind to CC 74 or clear previous CC mask");
+
+            proc.midiCc().assignCc("stereoWidth", -1);
+            if (proc.midiCc().assignment("stereoWidth") != -1
+                || proc.midiCc().hasMapping(74)
+                || std::abs(proc.midiCc().valueFor("stereoWidth") - 1.0f) > 0.02f)
+                return fail("MIDI Unlearn did not clear mapping or restore host value");
+
+            txEd->setOverlayMode(3);
+            proc.midiCc().cancelLearn();
+            const int overlayChildren = txEd->getNumChildComponents();
+            proc.midiCc().startLearn("tg1_vol", txEd);
+            if (txEd->getNumChildComponents() != overlayChildren + 1)
+                return fail("MIDI Learn banner did not attach with FM Edit overlay open");
+            const bool escConsumed = txEd->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+            if (!escConsumed || proc.midiCc().isLearning() || txEd->getNumChildComponents() != overlayChildren)
+                return fail("Esc did not cancel MIDI Learn and detach banner cleanly");
+            txEd->setOverlayMode(0);
+        }
     }
 
     if (tx802::faceplate::validateLayout().isNotEmpty())

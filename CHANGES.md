@@ -1,5 +1,9 @@
 # OpenAM-TX802 changes
 
+## 1.1.9
+- Added top-level `MIDI Learn` / `Cancel MIDI Learn` and `MIDI Unlearn (CC N)` items to every parameter right-click menu (`VOLUME`, `WIDTH`, `PCM54HP 16-BIT`, and all 8 `TG` volume trims in `FM Edit`), plus an in-editor MIDI Learn status and confirmation banner (Esc or click to cancel) and live hover-bar learn status.
+- Guarded Channel Mode Messages (CC 120-127) during MIDI Learn, synced learned/mapped CC changes immediately into both TX802 synth boards within the same audio block, and refreshed studio shelf and `FM Edit` controls live from active MIDI CC overrides.
+
 ## 1.1.8
 - Switched Windows builds to `ClangCL` (`/O2 /clang:-O3`), added `HD63B03Y` direct ROM/RAM and banked-memory fast paths, removed 30 Hz UI timer `boardMutex_` locking in `FM Edit` overlay sync, and made `getCurrentProgram` and `getProgramName` lock-free.
 

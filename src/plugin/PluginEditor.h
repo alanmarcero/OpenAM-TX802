@@ -234,6 +234,7 @@ private:
     int blinkTicks_ = 0;
     bool keyboardVisible_ = true;
     bool hoverBarVisible_ = true;
+    bool wasLearning_ = false;
     int activeOverlay_ = 0;
     std::array<bool, 128> qwertyNotesDown_{};
 

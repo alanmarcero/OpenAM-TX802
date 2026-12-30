@@ -97,8 +97,10 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     masterGainKnob_.onRightClick = [this] { processor_.midiCc().showMenu("masterGain", masterGainKnob_); };
     masterGainKnob_.onDoubleClickReset = [this] { processor_.midiCc().clearOverride("masterGain"); };
     masterGainKnob_.onHoverChanged = [this](bool h) {
-        if (h) owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)");
-        else owner_.hoverBar_.clearInfo();
+        if (processor_.midiCc().isLearning())
+            return;
+        if (h) { owner_.updateHoverParam("masterGain", "Master output level before safety limiter (double-click = 100%)"); return; }
+        owner_.hoverBar_.clearInfo();
     };
     masterGainKnob_.onValueChange = [this] {
         if (masterGainKnob_.isMouseOverOrDragging())
@@ -113,8 +115,10 @@ StudioShelf::StudioShelf(OpenAMTX802Processor& proc, OpenAMTX802Editor& owner)
     stereoWidthKnob_.onRightClick = [this] { processor_.midiCc().showMenu("stereoWidth", stereoWidthKnob_); };
     stereoWidthKnob_.onDoubleClickReset = [this] { processor_.midiCc().clearOverride("stereoWidth"); };
     stereoWidthKnob_.onHoverChanged = [this](bool h) {
-        if (h) owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)");
-        else owner_.hoverBar_.clearInfo();
+        if (processor_.midiCc().isLearning())
+            return;
+        if (h) { owner_.updateHoverParam("stereoWidth", "Mix Bus I/II stereo width spread (double-click = 100%)"); return; }
+        owner_.hoverBar_.clearInfo();
     };
     stereoWidthKnob_.onValueChange = [this] {
         if (stereoWidthKnob_.isMouseOverOrDragging())
@@ -205,6 +209,16 @@ void StudioShelf::updateFromSnapshot(const OpenAMTX802Processor::UiSnapshot& sna
         perfSelector_.setText(editLabel + " (edit)", juce::dontSendNotification);
     }
     suppressPerfCombo_ = false;
+
+    const uint32_t ccRev = processor_.midiCc().revision();
+    if (ccRev != lastCcRev_) {
+        lastCcRev_ = ccRev;
+        masterGainKnob_.repaint();
+        stereoWidthKnob_.repaint();
+        const bool dacOn = processor_.midiCc().valueFor("authenticDac") > 0.5f;
+        if (!dacToggle_.isMouseButtonDown() && dacToggle_.getToggleState() != dacOn)
+            dacToggle_.setToggleState(dacOn, juce::dontSendNotification);
+    }
 
     clearLatchBtn_.setVisible(processor_.hasAnyLatchedKey());
 }

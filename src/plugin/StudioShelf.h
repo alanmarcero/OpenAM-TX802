@@ -59,6 +59,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> dacAttach_;
 
     uint8_t currentPerf_ = 0;
+    uint32_t lastCcRev_ = 0;
     bool kbVisible_ = true;
     bool suppressPerfCombo_ = false;
 };

@@ -891,6 +891,13 @@ public:
             r.r1.setValue(vi.ops[static_cast<size_t>(romIdx)].r1, juce::dontSendNotification);
             r.r4.setValue(vi.ops[static_cast<size_t>(romIdx)].r4, juce::dontSendNotification);
         }
+        for (auto& row : tgTrim_) {
+            if (row.slider.isMouseButtonDown())
+                continue;
+            const double eff = static_cast<double>(proc_.midiCc().valueFor(row.id));
+            if (std::abs(eff - row.slider.getValue()) > 0.005)
+                row.slider.setValue(eff, juce::dontSendNotification);
+        }
         suppress_ = false;
     }
 
@@ -1170,6 +1177,8 @@ void OpenAMTX802Editor::updateThemeAndSettings() {
 }
 
 void OpenAMTX802Editor::updateHoverParam(const juce::String& paramId, const juce::String& desc) {
+    if (processor_.midiCc().isLearning())
+        return;
     auto* param = processor_.apvts().getParameter(paramId);
     if (!param) return;
     const juce::String valStr = processor_.midiCc().formattedValueFor(paramId);
@@ -1395,6 +1404,7 @@ bool OpenAMTX802Editor::keyPressed(const juce::KeyPress& key) {
     const bool textInputActive =
         dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
     if (key == juce::KeyPress::escapeKey) {
+        if (processor_.midiCc().isLearning()) { processor_.midiCc().cancelLearn(); return true; }
         if (activeOverlay_ != 0) { setOverlayMode(0); return true; }
         if (rack_) rack_->clearKeyboardNotes();
         releaseQwertyNotes();
@@ -1469,6 +1479,15 @@ void OpenAMTX802Editor::timerCallback() {
 }
 
 void OpenAMTX802Editor::refreshFromProcessor() {
+    if (processor_.midiCc().isLearning()) {
+        hoverBar_.setInfo(processor_.midiCc().learningDisplayName(), "", -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        wasLearning_ = true;
+    }
+    if (!processor_.midiCc().isLearning() && wasLearning_) {
+        wasLearning_ = false;
+        hoverBar_.clearInfo();
+    }
     snap_ = processor_.getUiSnapshot();
     if (rack_) rack_->updateFromSnapshot(snap_, statusBanner_);
     if (fmOverlay_ && fmOverlay_->isVisible())

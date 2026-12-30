@@ -791,28 +791,32 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
     drainUiCommandsLocked();
 
-    const float gain = MidiCcMapping::valueForEntry(ccMasterGain_);
-    const float width = MidiCcMapping::valueForEntry(ccStereoWidth_);
-    const bool dac16 = (MidiCcMapping::valueForEntry(ccAuthenticDac_) > 0.5f);
+    auto syncSynthParams = [&]() {
+        const float gain = MidiCcMapping::valueForEntry(ccMasterGain_);
+        const float width = MidiCcMapping::valueForEntry(ccStereoWidth_);
+        const bool dac16 = (MidiCcMapping::valueForEntry(ccAuthenticDac_) > 0.5f);
+
+        board_.synth().setMasterGain(gain);
+        board_.synth().setStereoWidth(width);
+        board_.synth().setAuthenticDac16(dac16);
+        secondary_->board.synth().setMasterGain(gain);
+        secondary_->board.synth().setStereoWidth(width);
+        secondary_->board.synth().setAuthenticDac16(dac16);
+
+        for (int t = 0; t < 8; ++t) {
+            const float trim = MidiCcMapping::valueForEntry(ccTgVol_[static_cast<size_t>(t)]);
+            board_.synth().setTgVolumeTrim(t, trim);
+            secondary_->board.synth().setTgVolumeTrim(t, trim);
+        }
+    };
 
     board_.setTurboMidi(rt.turboMidi);
     board_.setClockScale(rt.dspClockPercent);
-    board_.synth().setMasterGain(gain);
-    board_.synth().setStereoWidth(width);
-    board_.synth().setAuthenticDac16(dac16);
     board_.synth().setVintageDrift(rt.vintageDrift);
     secondary_->board.setTurboMidi(rt.turboMidi);
     secondary_->board.setClockScale(rt.dspClockPercent);
-    secondary_->board.synth().setMasterGain(gain);
-    secondary_->board.synth().setStereoWidth(width);
-    secondary_->board.synth().setAuthenticDac16(dac16);
     secondary_->board.synth().setVintageDrift(rt.vintageDrift);
-
-    for (int t = 0; t < 8; ++t) {
-        const float trim = MidiCcMapping::valueForEntry(ccTgVol_[static_cast<size_t>(t)]);
-        board_.synth().setTgVolumeTrim(t, trim);
-        secondary_->board.synth().setTgVolumeTrim(t, trim);
-    }
+    syncSynthParams();
 
     // DAW playhead tempo + MIDI Clock (0xF8 / 0xFA / 0xFC) bridge
     double hostBpm = 120.0;
@@ -962,6 +966,7 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
             }
             if (cc == 121) {
                 midiCc_.clearPerformance();
+                syncSynthParams();
                 const uint8_t ch = static_cast<uint8_t>(std::max(0, msg.getChannel() - 1));
                 boardRouter_.setSustain(ch, false);
                 const uint8_t pb[3] = {static_cast<uint8_t>(0xE0u | ch), 0x00u, 0x40u};
@@ -995,6 +1000,7 @@ void OpenAMTX802Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                 continue;
             }
             if (midiCc_.applyCc(cc, val)) {
+                syncSynthParams();
                 midiActivityHoldSamples_ = static_cast<int>(currentSampleRate_ * 0.12);
                 continue;
             }
